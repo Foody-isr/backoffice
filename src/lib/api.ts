@@ -1,9 +1,14 @@
+import { bindPortalSession, endPortalSession, isPortalSession, portalRequest } from './portal-session';
+import { isMFAChallenge, requireCompleteAuth, type MFAReply, type MFAPrompt, type MFAResponse } from './mfa';
 // Foody Backoffice API client
 // All calls go through the Go API at /api/v1/admin/* (superadmin only)
 
 import * as Sentry from '@sentry/nextjs';
 
-const API_URL = process.env.NEXT_PUBLIC_API_URL || (process.env.NODE_ENV === 'production'
+const runtimeHost = typeof window !== 'undefined' ? window.location.hostname : '';
+const API_URL = runtimeHost === 'backoffice.foody-pos.co.il' ? 'https://api.foody-pos.co.il'
+  : runtimeHost === 'dev-backoffice.foody-pos.co.il' ? 'https://dev-api.foody-pos.co.il'
+  : process.env.NEXT_PUBLIC_API_URL || (process.env.NODE_ENV === 'production'
   ? 'https://api.foody-pos.co.il'
   : 'http://localhost:8080');
 
@@ -29,6 +34,7 @@ export interface Restaurant {
   id: number;
   owner_id: number;
   name: string;
+  currency?: string;
   slug: string;
   address: string;
   timezone: string;
@@ -42,6 +48,7 @@ export interface Restaurant {
   plan?: RestaurantPlan;
   owner?: User;
   features?: RestaurantFeature[];
+  module_access?: FoodyModuleAccess;
   settings?: RestaurantSettings;
 }
 
@@ -92,6 +99,12 @@ export interface PlanDefinition {
   features: FeatureKey[];
   order_limit: number;
 }
+
+export type FeatureCatalog = {
+  features: FeatureMeta[];
+  plans: PlanDefinition[];
+  software_catalog?: FoodyModuleCatalog;
+};
 
 export interface DashboardStats {
   total_restaurants: number;
@@ -189,7 +202,8 @@ export interface OnboardInput {
   owner_email?: string;
   owner_phone?: string;
   owner_password?: string;
-  plan_tier: PlanTier;
+  plan_tier?: PlanTier;
+  billing?: ModularOnboardingInput;
   pos_platform?: 'ipad' | 'macos' | 'both';
 }
 
@@ -197,15 +211,31 @@ export interface OnboardInput {
 
 function getToken(): string | null {
   if (typeof window === 'undefined') return null;
-  return localStorage.getItem('foody_admin_token');
+  localStorage.removeItem('foody_admin_token');
+  const ref = localStorage.getItem('foody_backoffice_portal_session');
+  return isPortalSession(ref) ? ref : null;
 }
 
-async function apiFetch<T>(path: string, options?: RequestInit): Promise<T> {
-  const token = getToken();
+/** Renews the same cookie-bound session, preserving concurrent account changes. */
+export async function refreshPortalSession(): Promise<boolean> {
+  const session = getToken();
+  if (!session) return false;
+  const res = await portalRequest(API_URL, API_URL + '/api/v1/auth/refresh', {
+    method: 'POST', headers: { Authorization: 'Bearer ' + session },
+  });
+  if (!res.ok) return false;
+  const data = await res.json();
+  if (!isPortalSession(data.token) || getToken() !== session) return false;
+  localStorage.setItem('foody_backoffice_portal_session', data.token);
+  return true;
+}
+
+async function apiFetch<T>(path: string, options?: RequestInit, retried = false): Promise<T> {
+  const token = path === '/api/v1/auth/login' ? null : getToken();
   let res: Response;
 
   try {
-    res = await fetch(`${API_URL}${path}`, {
+    res = await portalRequest(API_URL, `${API_URL}${path}`, {
       ...options,
       signal: options?.signal ?? AbortSignal.timeout(15_000),
       headers: {
@@ -224,6 +254,9 @@ async function apiFetch<T>(path: string, options?: RequestInit): Promise<T> {
     throw error;
   }
 
+  if (!retried && res.status === 401 && token && !path.startsWith('/api/v1/auth/') && await refreshPortalSession()) {
+    return apiFetch<T>(path, options, true);
+  }
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
     const error = new Error(body.error || `API error ${res.status}`);
@@ -241,30 +274,34 @@ async function apiFetch<T>(path: string, options?: RequestInit): Promise<T> {
     }
     throw error;
   }
-  return res.json();
+  return res.status === 204 ? undefined as T : res.json();
 }
 
 // ─── Auth ───────────────────────────────────────────────────────────
 
-export async function login(email: string, password: string) {
-  const data = await apiFetch<{ token: string; user: User }>('/api/v1/auth/login', {
+export async function login(email: string, password: string, mfa?: MFAPrompt) {
+  const reply = await apiFetch<MFAReply>('/api/v1/auth/login', {
     method: 'POST',
     body: JSON.stringify({ email, password }),
   });
 
+  const data = await resolveMFASignIn(reply, mfa);
   // Only allow superadmin
   if (data.user.role !== 'superadmin') {
     throw new Error('Access denied. Superadmin role required.');
   }
 
-  localStorage.setItem('foody_admin_token', data.token);
+  const session = await bindPortalSession(API_URL, data.token, true);
+  localStorage.setItem('foody_backoffice_portal_session', session);
   localStorage.setItem('foody_admin_user', JSON.stringify(data.user));
-  return data;
+  return { ...data, token: session };
 }
 
 export function logout() {
-  localStorage.removeItem('foody_admin_token');
+  const session = getToken();
+  localStorage.removeItem('foody_backoffice_portal_session');
   localStorage.removeItem('foody_admin_user');
+  if (session) return endPortalSession(API_URL, session);
 }
 
 export function getStoredUser(): User | null {
@@ -353,7 +390,7 @@ export async function deleteRestaurant(id: number) {
 }
 
 export async function onboardRestaurant(input: OnboardInput) {
-  return apiFetch<{ restaurant: Restaurant; temporary_password?: string }>('/api/v1/admin/restaurants/onboard', {
+  return apiFetch<{ restaurant: Restaurant; temporary_password?: string; invite_sent?: boolean }>('/api/v1/admin/restaurants/onboard', {
     method: 'POST',
     body: JSON.stringify(input),
   });
@@ -361,8 +398,9 @@ export async function onboardRestaurant(input: OnboardInput) {
 
 // ─── Features ───────────────────────────────────────────────────────
 
-export async function getFeatureCatalog() {
-  return apiFetch<{ features: FeatureMeta[]; plans: PlanDefinition[] }>('/api/v1/admin/features/catalog');
+/** Read the current software catalogue and existing contract defaults. */
+export async function getFeatureCatalog(signal?: AbortSignal) {
+  return apiFetch<FeatureCatalog>('/api/v1/admin/features/catalog', { signal, cache: 'no-store' });
 }
 
 export async function getRestaurantFeatures(restaurantId: number) {
@@ -410,183 +448,14 @@ export async function adminDeactivateSubscription(restaurantId: number) {
   );
 }
 
-// ─── Combo Menus ────────────────────────────────────────────────────
-
-export interface ComboStepItem {
-  id?: number;
-  menu_item_id: number;
-  price_delta: number;
-  menu_item?: {
-    id: number;
-    name: string;
-    image_url?: string;
-    modifiers?: MenuItemModifier[];
-  };
-}
-
-export interface ComboStep {
-  id?: number;
-  name: string;
-  min_picks: number;
-  max_picks: number;
-  sort_order: number;
-  fixed_modifier_name?: string | null;
-  items: ComboStepItem[];
-}
-
-export interface ComboMenu {
-  id: number;
-  restaurant_id: number;
-  name: string;
-  description: string;
-  price: number;
-  image_url: string;
-  is_active: boolean;
-  sort_order: number;
-  steps: ComboStep[];
-  created_at?: string;
-}
-
-export interface ComboInput {
-  name: string;
-  description?: string;
-  price: number;
-  image_url?: string;
-  is_active: boolean;
-  sort_order?: number;
-  steps: {
-    name: string;
-    min_picks: number;
-    max_picks: number;
-    sort_order: number;
-    fixed_modifier_name?: string | null;
-    items: { menu_item_id: number; price_delta: number }[];
-  }[];
-}
-
-export interface MenuItemRef {
-  id: number;
-  name: string;
-  price: number;
-  image_url?: string;
-  category_name?: string;
-  modifiers?: MenuItemModifier[];
-}
-
-export interface MenuCategory {
-  id: number;
-  name: string;
-  items: MenuItemRef[];
-}
-
-export async function listCombos(restaurantId: number) {
-  return apiFetch<{ combos: ComboMenu[] }>(
-    `/api/v1/combos?restaurant_id=${restaurantId}`
-  );
-}
-
-export async function getCombo(restaurantId: number, comboId: number) {
-  return apiFetch<{ combo: ComboMenu }>(
-    `/api/v1/combos/${comboId}?restaurant_id=${restaurantId}`
-  );
-}
-
-export async function createCombo(restaurantId: number, input: ComboInput) {
-  return apiFetch<{ combo: ComboMenu }>(
-    `/api/v1/combos?restaurant_id=${restaurantId}`,
-    { method: 'POST', body: JSON.stringify(input) }
-  );
-}
-
-export async function updateCombo(restaurantId: number, comboId: number, input: ComboInput) {
-  return apiFetch<{ combo: ComboMenu }>(
-    `/api/v1/combos/${comboId}?restaurant_id=${restaurantId}`,
-    { method: 'PUT', body: JSON.stringify(input) }
-  );
-}
-
-export async function deleteCombo(restaurantId: number, comboId: number) {
-  return apiFetch<{ deleted: boolean }>(
-    `/api/v1/combos/${comboId}?restaurant_id=${restaurantId}`,
-    { method: 'DELETE' }
-  );
-}
-
-export async function fetchMenuItems(restaurantId: number): Promise<MenuCategory[]> {
-  // Use staff endpoint so combo_only items are included (public endpoint filters them out)
-  const data = await apiFetch<{ categories: MenuCategory[] }>(
-    `/api/v1/menu?restaurant_id=${restaurantId}`
-  );
-  return data.categories || [];
-}
-
-// ─── Menu Management ────────────────────────────────────────────────
-
-export interface MenuItemModifier {
-  id: number;
-  menu_item_id: number;
-  name: string;
-  action: 'add' | 'remove';
-  category: string;
-  price_delta: number;
-  is_active: boolean;
-  sort_order: number;
-  max_selection: number;
-  free_quantity: number;
-  extra_price: number;
-}
-
-export interface MenuItemFull {
-  id: number;
-  category_id: number;
-  name: string;
-  description: string;
-  image_url: string;
-  price: number;
-  is_active: boolean;
-  combo_only: boolean;
-  sort_order: number;
-  modifiers?: MenuItemModifier[];
-}
-
-export interface MenuCategoryFull {
-  id: number;
-  restaurant_id: number;
-  name: string;
-  image_url: string;
-  sort_order: number;
-  items: MenuItemFull[];
-}
-
-export async function fetchMenuFull(restaurantId: number): Promise<MenuCategoryFull[]> {
-  const data = await apiFetch<{ categories: MenuCategoryFull[] }>(
-    `/api/v1/menu?restaurant_id=${restaurantId}&include_inactive_modifiers=true`
-  );
-  return data.categories || [];
-}
-
-export async function bulkCreateModifiers(restaurantId: number, modifiers: {
-  menu_item_id: number; name: string; action: string; category?: string;
-  price_delta: number; is_active: boolean; sort_order?: number;
-}[]) {
-  return apiFetch<{ modifiers: MenuItemModifier[] }>(
-    `/api/v1/menu/modifiers/bulk?restaurant_id=${restaurantId}`,
-    { method: 'POST', body: JSON.stringify({ modifiers }) }
-  );
-}
-
-export async function deleteModifier(restaurantId: number, modifierId: number) {
-  return apiFetch<void>(
-    `/api/v1/menu/modifiers/${modifierId}?restaurant_id=${restaurantId}`,
-    { method: 'DELETE' }
-  );
-}
-
 // ─── Payment Provider Config ────────────────────────────────────────
 
 export type PaymentProvider = 'payplus' | 'sumit' | 'cibus' | 'verifone' | 'stancer';
+export type VerifoneCardFlow = 'hosted' | 'iframe' | 'integrated';
 
 export interface PaymentConfigResponse {
+  verifone_checkout_theme?: VerifoneCheckoutThemeStatus;
+  verifone_checkout_iframe_enabled?: boolean;
   restaurant_id: number;
   provider: PaymentProvider;
   has_custom_credentials: boolean;
@@ -609,13 +478,28 @@ export interface PaymentConfigResponse {
   masked_verifone_checkout_payment_contract_id?: string;
   masked_verifone_token_payment_contract_id?: string;
   masked_verifone_installments_payment_contract_id?: string;
+  verifone_apple_pay_enabled?: boolean;
+  verifone_google_pay_enabled?: boolean;
+  masked_verifone_apple_pay_payment_contract_id?: string;
+  masked_verifone_google_pay_payment_contract_id?: string;
   masked_verifone_token_scope?: string;
   masked_verifone_public_key_alias?: string;
+  verifone_public_key_configured?: boolean;
+  verifone_direct_card_enabled?: boolean;
+  verifone_direct_apple_pay_enabled?: boolean;
+  verifone_direct_google_pay_enabled?: boolean;
+  masked_verifone_direct_apple_pay_contract_id?: string;
+  masked_verifone_direct_google_pay_contract_id?: string;
+  verifone_apple_pay_domain?: string;
+  verifone_apple_pay_association_configured?: boolean;
+  verifone_google_pay_gateway_merchant_id?: string;
+  verifone_google_pay_merchant_id?: string;
   masked_stancer_secret_key?: string;
   masked_stancer_public_key?: string;
 }
 
 export interface UpdatePaymentConfigInput {
+  verifone_checkout_theme_enabled?: boolean;
   provider: PaymentProvider;
   payplus_api_key?: string;
   payplus_secret_key?: string;
@@ -634,8 +518,22 @@ export interface UpdatePaymentConfigInput {
   verifone_checkout_payment_contract_id?: string;
   verifone_token_payment_contract_id?: string;
   verifone_installments_payment_contract_id?: string;
+  verifone_apple_pay_enabled?: boolean;
+  verifone_google_pay_enabled?: boolean;
+  verifone_apple_pay_payment_contract_id?: string;
+  verifone_google_pay_payment_contract_id?: string;
   verifone_token_scope?: string;
   verifone_public_key_alias?: string;
+  verifone_public_key?: string;
+  verifone_direct_card_enabled?: boolean;
+  verifone_direct_apple_pay_enabled?: boolean;
+  verifone_direct_google_pay_enabled?: boolean;
+  verifone_direct_apple_pay_contract_id?: string;
+  verifone_direct_google_pay_contract_id?: string;
+  verifone_apple_pay_domain?: string;
+  verifone_apple_pay_domain_association?: string;
+  verifone_google_pay_gateway_merchant_id?: string;
+  verifone_google_pay_merchant_id?: string;
   verifone_token_charging_enabled?: boolean;
   verifone_invoice4u_enabled?: boolean;
   verifone_invoice4u_receipt_type?: 'FULL_RECEIPT' | 'INVOICE' | 'INVOICE_RECEIPT' | '';
@@ -644,7 +542,36 @@ export interface UpdatePaymentConfigInput {
 }
 
 export async function getPaymentConfig(restaurantId: number): Promise<PaymentConfigResponse> {
-  return apiFetch<PaymentConfigResponse>(`/api/v1/admin/restaurants/${restaurantId}/payment-config`);
+  return apiFetch<PaymentConfigResponse>(`/api/v1/admin/restaurants/${restaurantId}/payment-config`, { cache: 'no-store' });
+}
+
+/** Saves the new-card flow without resubmitting merchant credentials or wallet settings. */
+export function setVerifoneCardFlow(restaurantId: number, mode: VerifoneCardFlow): Promise<{ mode: VerifoneCardFlow }> {
+  return apiFetch(`/api/v1/admin/restaurants/${restaurantId}/payment-config/verifone-card-flow`, {
+    method: 'PUT', body: JSON.stringify({ mode }),
+  });
+}
+
+export interface VerifoneCheckoutThemeStatus {
+  enabled: boolean;
+  ready: boolean;
+  outdated: boolean;
+  theme_id?: string;
+  source?: 'website' | 'portal';
+  synced_at?: string;
+}
+
+/** Synchronize the restaurant's published branding, without starting a payment. */
+export async function syncVerifoneCheckoutTheme(restaurantId: number): Promise<VerifoneCheckoutThemeStatus> {
+  return apiFetch<VerifoneCheckoutThemeStatus>(`/api/v1/admin/restaurants/${restaurantId}/payment-config/verifone-theme/sync`, { method: 'POST' });
+}
+
+/** Link an existing Verifone Central theme by UUID or exact name. */
+export async function linkVerifoneCheckoutTheme(restaurantId: number, reference: string): Promise<VerifoneCheckoutThemeStatus> {
+  return apiFetch<VerifoneCheckoutThemeStatus>(`/api/v1/admin/restaurants/${restaurantId}/payment-config/verifone-theme/link`, {
+    method: 'POST',
+    body: JSON.stringify({ theme_reference: reference }),
+  });
 }
 
 export async function updatePaymentConfig(restaurantId: number, config: UpdatePaymentConfigInput): Promise<{ message: string }> {
@@ -811,185 +738,6 @@ export async function updateSpokeConfig(
   });
 }
 
-// ─── Market & Playbook ──────────────────────────────────────────────
-
-export interface Objection {
-  q: string;
-  a: string;
-}
-
-export interface Competitor {
-  name: string;
-  notes: string;
-}
-
-export interface LeadSegment {
-  id: number;
-  slug: string;
-  name: string;
-  description: string;
-  pain_points: string[];
-  key_features: string[];
-  pitch_angle: string;
-  objections: Objection[];
-  demo_notes: string;
-  pricing_notes: string;
-  typical_deal_size: string;
-  disqualifiers: string[];
-  competitors: Competitor[];
-  sort_order: number;
-  created_at: string;
-  updated_at: string;
-}
-
-export interface LeadSegmentWithCount extends LeadSegment {
-  prospect_count: number;
-}
-
-export interface LeadSegmentInput {
-  slug: string;
-  name: string;
-  description: string;
-  pain_points: string[];
-  key_features: string[];
-  pitch_angle: string;
-  objections: Objection[];
-  demo_notes: string;
-  pricing_notes: string;
-  typical_deal_size: string;
-  disqualifiers: string[];
-  competitors: Competitor[];
-  sort_order: number;
-}
-
-export type ProspectStatus = 'researching' | 'pitched' | 'won' | 'lost' | 'on_hold';
-
-export type ProspectCloseReason =
-  | ''
-  | 'price'
-  | 'competitor_won'
-  | 'feature_gap'
-  | 'timing'
-  | 'no_decision_maker'
-  | 'ghosted'
-  | 'other';
-
-export const PROSPECT_STATUSES: ProspectStatus[] = [
-  'researching',
-  'pitched',
-  'won',
-  'lost',
-  'on_hold',
-];
-
-export const CLOSED_PROSPECT_STATUSES: ProspectStatus[] = ['won', 'lost', 'on_hold'];
-
-export function isClosedStatus(s: ProspectStatus): boolean {
-  return CLOSED_PROSPECT_STATUSES.includes(s);
-}
-
-export interface MarketProspect {
-  id: number;
-  segment_id: number | null;
-  name: string;
-  city: string;
-  website: string;
-  socials: string;
-  notes: string;
-  starred: boolean;
-  status: ProspectStatus;
-  what_offered: string[];
-  loved: string[];
-  did_not_love: string[];
-  close_reason: ProspectCloseReason;
-  close_reason_detail: string;
-  closed_at: string | null;
-  created_at: string;
-  updated_at: string;
-  segment?: LeadSegment | null;
-}
-
-export interface MarketProspectInput {
-  segment_id: number | null;
-  name: string;
-  city: string;
-  website: string;
-  socials: string;
-  notes: string;
-  starred: boolean;
-  status: ProspectStatus;
-  what_offered: string[];
-  loved: string[];
-  did_not_love: string[];
-  close_reason: ProspectCloseReason;
-  close_reason_detail: string;
-}
-
-export interface ProspectFilters {
-  segment_id?: number;
-  starred?: boolean;
-  status?: ProspectStatus;
-  search?: string;
-}
-
-export async function listSegments() {
-  return apiFetch<{ segments: LeadSegmentWithCount[] }>('/api/v1/admin/market/segments');
-}
-
-export async function getSegment(slug: string) {
-  return apiFetch<{ segment: LeadSegment }>(`/api/v1/admin/market/segments/${encodeURIComponent(slug)}`);
-}
-
-export async function createSegment(input: LeadSegmentInput) {
-  return apiFetch<{ segment: LeadSegment }>('/api/v1/admin/market/segments', {
-    method: 'POST',
-    body: JSON.stringify(input),
-  });
-}
-
-export async function updateSegment(id: number, input: LeadSegmentInput) {
-  return apiFetch<{ segment: LeadSegment }>(`/api/v1/admin/market/segments/${id}`, {
-    method: 'PUT',
-    body: JSON.stringify(input),
-  });
-}
-
-export async function deleteSegment(id: number) {
-  return apiFetch<{ deleted: boolean }>(`/api/v1/admin/market/segments/${id}`, {
-    method: 'DELETE',
-  });
-}
-
-export async function listProspects(filters?: ProspectFilters) {
-  const qs = new URLSearchParams();
-  if (filters?.segment_id) qs.set('segment_id', String(filters.segment_id));
-  if (filters?.starred) qs.set('starred', 'true');
-  if (filters?.status) qs.set('status', filters.status);
-  if (filters?.search) qs.set('search', filters.search);
-  const query = qs.toString() ? `?${qs.toString()}` : '';
-  return apiFetch<{ prospects: MarketProspect[] }>(`/api/v1/admin/market/prospects${query}`);
-}
-
-export async function createProspect(input: MarketProspectInput) {
-  return apiFetch<{ prospect: MarketProspect }>('/api/v1/admin/market/prospects', {
-    method: 'POST',
-    body: JSON.stringify(input),
-  });
-}
-
-export async function updateProspect(id: number, input: MarketProspectInput) {
-  return apiFetch<{ prospect: MarketProspect }>(`/api/v1/admin/market/prospects/${id}`, {
-    method: 'PUT',
-    body: JSON.stringify(input),
-  });
-}
-
-export async function deleteProspect(id: number) {
-  return apiFetch<{ deleted: boolean }>(`/api/v1/admin/market/prospects/${id}`, {
-    method: 'DELETE',
-  });
-}
-
 // ─── POS Login Screen ───────────────────────────────────────────────
 // Foody-curated content for the foodypos login carousel. Each slide is a
 // background photo + localized headline + caption; the eyebrow line is a
@@ -1078,7 +826,7 @@ export async function uploadPOSLoginSlideImage(file: File): Promise<string> {
   const form = new FormData();
   form.append('image', file);
   const token = getToken();
-  const res = await fetch(`${API_URL}/api/v1/admin/pos-login-slides/upload-image`, {
+  const res = await portalRequest(API_URL, `${API_URL}/api/v1/admin/pos-login-slides/upload-image`, {
     method: 'POST',
     headers: token ? { Authorization: `Bearer ${token}` } : {},
     body: form,
@@ -1175,6 +923,28 @@ export async function getCost(refresh = false): Promise<InfraCost> {
   return apiFetch<InfraCost>(`/api/v1/admin/infra/cost${refresh ? '?refresh=1' : ''}`);
 }
 
+// ─── Development diagnostics ────────────────────────────────────────
+
+export interface VerifoneDiagnosticStatus {
+  available: boolean;
+  enabled: boolean;
+  environment: 'development' | 'production' | 'unconfigured';
+  updated_at: string | null;
+}
+
+/** Read the authoritative API-side filtered JSON policy (superadmin only). */
+export async function getVerifoneDiagnostics(): Promise<VerifoneDiagnosticStatus> {
+  return apiFetch<VerifoneDiagnosticStatus>('/api/v1/admin/observability/verifone', { cache: 'no-store' });
+}
+
+/** Persist filtered sandbox JSON logging without restarting the API. */
+export async function setVerifoneDiagnostics(enabled: boolean): Promise<VerifoneDiagnosticStatus> {
+  return apiFetch<VerifoneDiagnosticStatus>('/api/v1/admin/observability/verifone', {
+    method: 'PUT',
+    body: JSON.stringify({ enabled }),
+  });
+}
+
 // ─── Environment clone ──────────────────────────────────────────────
 //
 // Moves one restaurant's whole dataset between environments so a production bug
@@ -1238,6 +1008,38 @@ export interface CloneReport {
 
 export type CloneEnvironment = 'production' | 'development';
 
+export interface DevelopmentRefreshJob {
+  id: string;
+  state: 'queued' | 'running' | 'succeeded' | 'failed';
+  reason?: string;
+}
+
+export interface DevelopmentRefreshStatus {
+  available: boolean;
+  job?: DevelopmentRefreshJob;
+  snapshot?: {
+    id: string;
+    captured_at: string;
+    restaurants: number;
+    orders: number;
+    transactions: number;
+    websites: number;
+  };
+}
+
+/** Reads counts and restore status for the reviewed development snapshot. */
+export function getDevelopmentRefresh() {
+  return apiFetch<DevelopmentRefreshStatus>('/api/v1/admin/env-clone/refresh');
+}
+
+/** Queues the selected production snapshot after destructive confirmation. */
+export function requestDevelopmentRefresh(snapshotId: string, confirmation: string) {
+  return apiFetch<DevelopmentRefreshJob>('/api/v1/admin/env-clone/refresh', {
+    method: 'POST',
+    body: JSON.stringify({ snapshot_id: snapshotId, confirmation }),
+  });
+}
+
 export interface CloneSession {
   environment: CloneEnvironment;
   token: string;
@@ -1248,18 +1050,23 @@ const CLONE_API_URLS: Record<CloneEnvironment, string> = {
   development: 'https://dev-api.foody-pos.co.il',
 };
 
+/** Identifies the canonical environment served by the API selected for this browser. */
+export function getApiEnvironment(): CloneEnvironment | undefined {
+  return (Object.keys(CLONE_API_URLS) as CloneEnvironment[]).find(
+    (env) => CLONE_API_URLS[env] === API_URL.replace(/\/$/, ''),
+  );
+}
+
 /** Reuses a login only for the exact API that issued it. */
 export function getCurrentCloneSession(): CloneSession | null {
   const token = getToken();
   if (!token) return null;
-  const environment = (Object.keys(CLONE_API_URLS) as CloneEnvironment[]).find(
-    (env) => CLONE_API_URLS[env] === API_URL.replace(/\/$/, ''),
-  );
+  const environment = getApiEnvironment();
   return environment ? { environment, token } : null;
 }
 
 async function cloneFetch(session: CloneSession, path: string, options?: RequestInit): Promise<Response> {
-  const res = await fetch(`${CLONE_API_URLS[session.environment]}${path}`, {
+  const res = await portalRequest(API_URL, `${CLONE_API_URLS[session.environment]}${path}`, {
     ...options,
     signal: options?.signal ?? AbortSignal.timeout(240_000),
     headers: { Authorization: `Bearer ${session.token}`, ...options?.headers },
@@ -1275,9 +1082,9 @@ async function cloneFetch(session: CloneSession, path: string, options?: Request
 
 /** Signs in separately without storing the other environment's credentials. */
 export async function loginCloneEnvironment(
-  environment: CloneEnvironment, email: string, password: string,
+  environment: CloneEnvironment, email: string, password: string, mfa?: MFAPrompt,
 ): Promise<CloneSession> {
-  const res = await fetch(`${CLONE_API_URLS[environment]}/api/v1/auth/login`, {
+  const res = await portalRequest(API_URL, `${CLONE_API_URLS[environment]}/api/v1/auth/login`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ email, password }),
@@ -1286,7 +1093,7 @@ export async function loginCloneEnvironment(
     redirect: 'error',
   });
   if (!res.ok) throw new Error(`${environment}: sign-in failed`);
-  const data: { token: string; user: User } = await res.json();
+  const data = await resolveMFASignIn(await res.json() as MFAReply, mfa, CLONE_API_URLS[environment]);
   if (data.user.role !== 'superadmin') throw new Error(`${environment}: superadmin access required`);
   return { environment, token: data.token };
 }
@@ -1328,7 +1135,7 @@ export async function downloadCloneBundle(restaurantId: number, clusters: CloneC
   const query = new URLSearchParams({ restaurant_id: String(restaurantId) });
   if (clusters.length > 0) query.set('clusters', clusters.join(','));
 
-  const res = await fetch(`${API_URL}/api/v1/admin/env-clone/export?${query.toString()}`, {
+  const res = await portalRequest(API_URL, `${API_URL}/api/v1/admin/env-clone/export?${query.toString()}`, {
     headers: token ? { Authorization: `Bearer ${token}` } : {},
   });
   if (!res.ok) {
@@ -1365,7 +1172,7 @@ export async function applyCloneBundle(file: File, confirm: boolean, session?: C
     })).json();
   }
 
-  const res = await fetch(`${API_URL}/api/v1/admin/env-clone/apply${confirm ? '?confirm=1' : ''}`, {
+  const res = await portalRequest(API_URL, `${API_URL}/api/v1/admin/env-clone/apply${confirm ? '?confirm=1' : ''}`, {
     method: 'POST',
     // No Content-Type: the browser sets the multipart boundary itself.
     headers: token ? { Authorization: `Bearer ${token}` } : {},
@@ -1376,4 +1183,417 @@ export async function applyCloneBundle(file: File, confirm: boolean, session?: C
     throw new Error(body.error || `API error ${res.status}`);
   }
   return res.json();
+}
+
+/** Checkout limits in agorot for a single physical terminal. Zero amounts disable installments. */
+export interface TerminalInstallments {
+  minimum_minor: number; maximum_minor: number; maximum_payments?: number;
+}
+
+/** Fleet declaration and separately verified CST state. */
+export interface TerminalFleetMetadata {
+  id: string; device_id: string; restaurant_id: number; revision: number;
+  serial_number: string; did: string; shva_terminal_id: string; supplier_id: string;
+  vhq_device_uid: string; ashrait_terminal_id: string;
+  acquirer: string; lifecycle: 'in_service' | 'repair' | 'returned' | 'quarantine';
+  installments?: TerminalInstallments;
+  configuration_state: 'declared_not_applied' | 'verified_cst' | 'cst_login_saved'; updated_at: string;
+}
+
+/** Non-secret physical inventory, restricted to the superadmin control plane. */
+export interface TerminalFleetEntry {
+  device_id: string; restaurant_id: number; restaurant_name: string; name: string;
+  manufacturer: string; model: string; status: string; last_seen_at?: string; kind?: string;
+  forgotten_at?: string; metadata?: TerminalFleetMetadata; prepared_change_id?: string; serial_locked?: boolean;
+}
+
+/** Commercial identifiers from an inventory declaration or a prepared change. */
+export type TerminalFleetParameters = Pick<TerminalFleetMetadata,
+  'did' | 'shva_terminal_id' | 'ashrait_terminal_id' | 'supplier_id' | 'acquirer'>;
+
+/** Metadata saved for an inventory device without provisioning the terminal. */
+export type TerminalFleetDeclaration = TerminalFleetParameters & Pick<TerminalFleetMetadata,
+  'revision' | 'serial_number' | 'lifecycle' | 'installments'>;
+
+/** One request bound to the declarations reviewed by the operator. */
+export interface TerminalFleetChangeInput {
+  request_id: string;
+  source_revision: number;
+  kind: 'configure' | 'replace' | 'reassign';
+  target_device_id?: string;
+  target_revision?: number;
+  target_restaurant_id?: number;
+  requested: TerminalFleetParameters;
+}
+
+export type TerminalFleetNativeCommand = 'SetVhqDeviceId' | 'DownloadAshraitParameters';
+export type TerminalFleetCommand = TerminalFleetNativeCommand | 'UpdateVHQSHVA';
+
+/** One authorization and the observed SDK result, separate from external verification. */
+export interface TerminalFleetAttempt {
+  id: string;
+  command: TerminalFleetCommand;
+  remote?: boolean;
+  state: 'authorized' | 'dispatching' | 'confirmed' | 'not_started' | 'uncertain';
+  authorized_at: string;
+  dispatched_at?: string;
+  reviewed_at?: string;
+  review_result?: 'verified_cst' | 'verified_unchanged' | 'saved_in_foody';
+  review_reference?: string;
+}
+
+/** A change with immutable configuration snapshots and its CST journal. */
+export interface TerminalFleetChange {
+  id: string;
+  device_id: string;
+  restaurant_id: number;
+  source_revision: number;
+  kind: TerminalFleetChangeInput['kind'];
+  state: 'prepared' | 'cancelled' | 'verified_cst' | 'verified_unchanged' | 'saved_in_foody';
+  source_serial_number: string;
+  source: TerminalFleetParameters;
+  target_device_id: string;
+  target_restaurant_id: number;
+  target_revision: number;
+  target_serial_number: string;
+  target_vhq_device_uid: string;
+  target_before: TerminalFleetParameters;
+  requested: TerminalFleetParameters;
+  created_by: number;
+  created_at: string;
+  cancelled_by?: number;
+  cancelled_at?: string;
+  cst_execution_allowed?: boolean;
+  cst_vhq_required?: boolean;
+  cst_vhq_available?: boolean;
+  attempts?: TerminalFleetAttempt[];
+}
+
+type HardwareFilters = {
+  q?: string;
+  restaurant_id?: string;
+  offset?: number;
+  include_forgotten?: boolean;
+};
+
+function hardwareQuery(options: HardwareFilters) {
+  const query = new URLSearchParams();
+  for (const [key, value] of Object.entries(options)) if (value !== undefined && value !== '') query.set(key, String(value));
+  return query;
+}
+
+/** Lists a bounded page of payment-capable devices across restaurants. */
+export async function listTerminalFleet(options: HardwareFilters = {}) {
+  const query = hardwareQuery(options);
+  return apiFetch<{ terminals: TerminalFleetEntry[]; has_more: boolean }>(`/api/v1/admin/terminals?${query}`);
+}
+
+/** Lists a bounded page of every registered hardware kind across restaurants. */
+export async function listHardware(options: HardwareFilters = {}) {
+  const query = hardwareQuery(options);
+  return apiFetch<{ devices: TerminalFleetEntry[]; has_more: boolean }>(`/api/v1/admin/devices?${query}`);
+}
+
+/** Removes one device within the restaurant shown in the inventory. */
+export async function forgetHardware(restaurantId: number, deviceId: string) {
+  await apiFetch<void>(`/api/v1/restaurants/${restaurantId}/devices/${encodeURIComponent(deviceId)}`, { method: 'DELETE' });
+}
+
+/** Saves declarations only; no bank command or reassignment occurs. */
+export async function updateTerminalFleet(deviceId: string, input: TerminalFleetDeclaration) {
+  return apiFetch<TerminalFleetMetadata>(`/api/v1/admin/terminals/${encodeURIComponent(deviceId)}`, { method: 'PUT', body: JSON.stringify(input) });
+}
+
+// ─── Foody software billing (sandbox) ───────────────────────────────
+
+export type FoodyMerchantField = 'user_id' | 'api_key' | 'entity_id' | 'checkout_contract_id' | 'token_contract_id' | 'token_scope';
+export type FoodyMerchant = {
+  environment: 'sandbox';
+  revision: number;
+  enabled: boolean;
+  recurring_enabled: boolean;
+  requires_restaurant_selection: boolean;
+  cst_test_restaurant_id: number;
+  configured: Record<FoodyMerchantField, boolean>;
+};
+export type FoodyOfferSelection = { kind: 'module' | 'plan' | 'quote'; id: string; revision: number };
+export type FoodyOfferTerms = {
+  title: string; includes: string; terms: string;
+  monthly_minor: number; annual_minor: number; tax_mode: 'ht' | 'ttc'; start_date: string;
+};
+type FoodyPrice = { net_minor: number; vat_minor: number; total_minor: number };
+export type FoodyOffer = FoodyOfferTerms & { commercial_source?: FoodyOfferSelection & { number?: string; valid_until?: string; first_date?: string }; vat_bps: number; id: number; version: number; monthly: FoodyPrice; annual: FoodyPrice };
+export type TrialAction = 'start' | 'extend' | 'end' | 'reset';
+export type FoodyPrivateBilling = {
+  lifecycle?: {state: 'available'|'trial'|'expired'|'paid'; trial_end?: string; version: string; can_manage: boolean; can_publish: boolean; can_reset: boolean; needs_trial_modules?: boolean};
+  archived_reviews?: {id:number; amount_minor:number; reference:string}[];
+  onboarding?: {
+    mode: 'public' | 'private';
+    trial_days: number;
+    trial_allowed: FoodyModule[];
+    selection: FoodyModule[];
+    licences: FoodyLicenceCounts;
+    access: FoodyModuleAccess;
+    catalog: FoodyModuleCatalog;
+  };
+  offer: FoodyOffer | null;
+  accepted_offer: FoodyOffer | null;
+  agreement: { offer_id: number; cycle: 'monthly' | 'annual'; period_end: string; renews: boolean } | null;
+  payment: { status: string; kind: string; amount_minor: number; reference: string } | null;
+  checkout_enabled: boolean;
+  monthly_enabled: boolean;
+  can_simulate_renewal: boolean;
+  can_simulate_annual_renewal: boolean;
+  owner_url?: string;
+};
+export type FoodyObservedUsage = {
+  month: string;
+  observed: Record<string, number>;
+  complete: boolean;
+};
+
+/** Read the configuration status; this endpoint never returns credentials. */
+export function getFoodyMerchant(): Promise<FoodyMerchant> {
+  return apiFetch('/api/v1/admin/foody-billing/merchant', { cache: 'no-store' });
+}
+
+/** Replace supplied credentials only; blanks keep previously stored values. */
+export function saveFoodyMerchant(input: Pick<FoodyMerchant, 'revision' | 'enabled' | 'recurring_enabled'> & { cst_test_restaurant_id?: number } & Partial<Record<FoodyMerchantField, string>>): Promise<FoodyMerchant> {
+  return apiFetch('/api/v1/admin/foody-billing/merchant', { method: 'PUT', body: JSON.stringify(input) });
+}
+
+function foodyBillingPath(rid: number) {
+  return '/api/v1/admin/restaurants/' + rid + '/foody-billing';
+}
+
+/** Read the restaurant's sandbox billing and current private offer. */
+export function getFoodyPrivateBilling(rid: number): Promise<FoodyPrivateBilling> {
+  return apiFetch(foodyBillingPath(rid), { cache: 'no-store' });
+}
+
+/** Previews subscription terms from the same catalogue or issued quotation used at publication. */
+export function previewFoodyOffer(rid: number, source: FoodyOfferSelection, signal?: AbortSignal): Promise<FoodyOffer> {
+  return apiFetch(foodyBillingPath(rid) + '/offer/preview', { method: 'POST', body: JSON.stringify(source), signal });
+}
+
+export type FoodyOfferInput = (FoodyOfferTerms | { source: FoodyOfferSelection; start_date: string; terms: string }) & { expected_version: number };
+
+/** Publish a new immutable version of the private offer. */
+export function saveFoodyOffer(rid: number, input: FoodyOfferInput): Promise<FoodyPrivateBilling> {
+  return apiFetch(foodyBillingPath(rid) + '/offer', { method: 'PUT', body: JSON.stringify(input) });
+}
+
+/** Read provider status without initiating or repeating a charge. */
+export function reconcileFoodyBilling(rid: number, transaction_id?: string, payment_id?: number): Promise<FoodyPrivateBilling> {
+  return apiFetch(foodyBillingPath(rid) + '/reconcile', { method: 'POST', body: JSON.stringify({ transaction_id, payment_id }) });
+}
+
+/** Record a sandbox operator's trial decision or retire the current sandbox billing agreement. */
+export function changeFoodyTrial(rid: number, input: {action: TrialAction; days: number; version: string; trial_modules?: FoodyModule[]}): Promise<FoodyPrivateBilling> {
+  return apiFetch(foodyBillingPath(rid) + '/lifecycle', { method: 'POST', body: JSON.stringify(input) });
+}
+
+/** Advance the first authorized renewal for the selected cycle in CST. */
+export function simulateFoodyRenewal(rid: number, cycle: 'monthly' | 'annual' = 'monthly'): Promise<FoodyPrivateBilling> {
+  const path = cycle === 'annual' ? '/simulate-annual-renewal' : '/simulate-renewal';
+  return apiFetch(foodyBillingPath(rid) + path, { method: 'POST', signal: AbortSignal.timeout(45_000) });
+}
+
+/** Read measured activity; it is never used to calculate a debit. */
+export function getFoodyObservedUsage(rid: number): Promise<FoodyObservedUsage> {
+  return apiFetch(foodyBillingPath(rid) + '/usage', { cache: 'no-store' });
+}
+
+/** Adds a Mini to inventory by serial number without creating a pairing. */
+export async function registerFleetMini(input: { restaurant_id: number; serial_number: string; name: string }) {
+  return apiFetch<TerminalFleetEntry>('/api/v1/admin/terminals/mini', { method: 'POST', body: JSON.stringify(input) });
+}
+
+/** Reads recent plans for one terminal. */
+export async function listTerminalFleetChanges(deviceId: string) {
+  return apiFetch<{ changes: TerminalFleetChange[] }>(`/api/v1/admin/terminals/${encodeURIComponent(deviceId)}/changes`);
+}
+
+/** Records the requested maintenance without sending a terminal command. */
+export async function prepareTerminalFleetChange(deviceId: string, input: TerminalFleetChangeInput) {
+  return apiFetch<TerminalFleetChange>(`/api/v1/admin/terminals/${encodeURIComponent(deviceId)}/changes`, {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+}
+
+/** Cancels the plan and preserves its history. */
+export async function cancelTerminalFleetChange(deviceId: string, changeId: string) {
+  return apiFetch<TerminalFleetChange>(
+    `/api/v1/admin/terminals/${encodeURIComponent(deviceId)}/changes/${encodeURIComponent(changeId)}/cancel`,
+    { method: 'POST' },
+  );
+}
+
+/** Authorizes one command; the enrolled diagnostic POS still has to claim it. */
+export async function authorizeTerminalFleetCST(deviceId: string, changeId: string, command: TerminalFleetNativeCommand, remote: boolean) {
+  return apiFetch<TerminalFleetAttempt>(
+    `/api/v1/admin/terminals/${encodeURIComponent(deviceId)}/changes/${encodeURIComponent(changeId)}/authorize-cst`,
+    { method: 'POST', body: JSON.stringify({ command, remote, cst_confirmed: true }) },
+  );
+}
+
+/** Records independently observed values before releasing the maintenance reservation. */
+export async function reviewTerminalFleetCST(deviceId: string, changeId: string, observed: TerminalFleetParameters, reference: string) {
+  return apiFetch<{ reviewed: true }>(
+    `/api/v1/admin/terminals/${encodeURIComponent(deviceId)}/changes/${encodeURIComponent(changeId)}/review-cst`,
+    { method: 'POST', body: JSON.stringify({ observed, reference }) },
+  );
+}
+
+/** Stages or verifies the SHVA value for a legacy VHQ change request. */
+export async function stageTerminalFleetVHQ(deviceId: string, changeId: string, action: 'stage' | 'verify') {
+  return apiFetch<TerminalFleetAttempt>(
+    `/api/v1/admin/terminals/${encodeURIComponent(deviceId)}/changes/${encodeURIComponent(changeId)}/vhq-cst`,
+    { method: 'POST', body: JSON.stringify({ action, cst_confirmed: true }) },
+  );
+}
+
+export type FoodyModule = 'restaurant' | 'ordering' | 'kitchen';
+
+export type FoodyLicenceCounts = { pos_users_unlimited?: boolean; pos: number; chef: number; kds: number; employees?: number | null; pos_devices?: number | null };
+
+export type FoodyModuleAccess = {
+  status: 'pending' | 'trial' | 'active' | 'expired';
+  modules: FoodyModule[];
+  seats: FoodyLicenceCounts;
+  trial_ends_at?: string;
+};
+
+export type FoodyBillingPolicy = { version: string; monthly_commitment_months: number; annual_period_months: number; annual_billed_months: number };
+
+export type FoodyModuleCatalog = {
+  billing_policy?: FoodyBillingPolicy;
+  plans?: FoodyPlan[];
+  capabilities?: FoodyCapability[];
+  tariffs?: FoodyTariff[];
+  version: string;
+  currency: 'ILS';
+  minimum_trial_days: number;
+  extra_pos_minor: number;
+  products: {
+    id: FoodyModule;
+    name: Record<'en' | 'fr' | 'he', string>;
+    monthly_minor: number;
+    included: FoodyLicenceCounts;
+    features: FeatureKey[];
+    capabilities?: string[];
+  }[];
+};
+
+export type ModularOnboardingInput = {
+  mode: 'public' | 'private';
+  catalog_version: string;
+  trial_days: number;
+  trial_modules: FoodyModule[];
+  custom?: {
+    plan_id?: string;
+    extra_licences?: Record<string, number>;
+    modules: FoodyModule[];
+    extra_pos_licences: number;
+    title: string;
+    terms: string;
+    monthly_minor: number;
+    annual_minor: number;
+    tax_mode: 'ht' | 'ttc';
+  };
+};
+
+/** Returns a catalogue only when modular onboarding is available on this API. */
+export async function getFoodyModuleCatalog(signal?: AbortSignal): Promise<FoodyModuleCatalog | null> {
+  try {
+    return await apiFetch<FoodyModuleCatalog>('/api/v1/admin/foody-billing/onboarding-catalog', { signal });
+  } catch (error) {
+    if (runtimeHost !== 'dev-backoffice.foody-pos.co.il' &&
+      error instanceof Error && ['foody_billing_sandbox_only', 'API error 404'].includes(error.message)) return null;
+    throw error;
+  }
+}
+
+/** Requests delivery of the scoped invitation for this sandbox restaurant. */
+export function resendFoodyModularInvite(id: number) {
+  return apiFetch<{ invite_sent: boolean }>(`/api/v1/admin/restaurants/${id}/modular-invite`, { method: 'POST' });
+}
+
+export type FoodyCapability = { key: string; category: string; name: Record<'en' | 'fr' | 'he', string>; requires_all: string[]; admin_paths: string[] };
+export type FoodyPlan = { capabilities?: string[]; id: string; name: Record<'en' | 'fr' | 'he', string>; modules: FoodyModule[]; monthly_minor: number; included: FoodyLicenceCounts; add_features: string[]; remove_features: string[]; published: boolean; automatic?: boolean; recommended?: boolean };
+export type FoodyTariff = { id: string; category: string; name: Record<'en' | 'fr' | 'he', string>; unit: string; amount_minor: number | null; quantity?: number };
+export type FoodyEditableCatalog = FoodyModuleCatalog & { revision: number; plans: FoodyPlan[]; tariffs: FoodyTariff[]; capabilities: FoodyCapability[] };
+/** Reads the published catalogue with its editable prices and composition. */
+export function getEditableFoodyCatalog(signal?: AbortSignal): Promise<FoodyEditableCatalog> {
+ return apiFetch('/api/v1/admin/foody-billing/catalog', { signal });
+}
+/** Publishes an immutable revision only if the edited version is still current. */
+export function publishFoodyCatalog(catalog: FoodyEditableCatalog, expectedRevision: number): Promise<FoodyEditableCatalog> {
+ return apiFetch('/api/v1/admin/foody-billing/catalog', { method: 'PUT', body: JSON.stringify({ expected_revision: expectedRevision, catalog }) });
+}
+
+/** Carries a safe validation field or conflict code without document contents. */
+export class CommercialDocumentError extends Error {
+  constructor(public readonly status: number, code: string, public readonly field?: string) {
+    super(code); this.name = 'CommercialDocumentError';
+  }
+}
+
+/** Authenticates private document requests, allowing time for the PDF renderer. */
+export async function commercialDocumentRequest<T>(suffix: string, options: RequestInit = {}, pdf = false): Promise<T> {
+  const token = getToken();
+  const response = await portalRequest(API_URL, `${API_URL}/api/v1/admin/foody-billing/documents${suffix}`, {
+    ...options, cache: 'no-store', signal: options.signal ?? AbortSignal.timeout(45_000),
+    headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+  });
+  if (!response.ok) {
+    const body = await response.json().catch(() => ({}));
+    throw new CommercialDocumentError(response.status, typeof body.error === 'string' ? body.error : 'commercial_document_unavailable', typeof body.field === 'string' ? body.field : undefined);
+  }
+  if (pdf) {
+    if (!response.headers.get('content-type')?.startsWith('application/pdf')) throw new CommercialDocumentError(503, 'commercial_document_unavailable');
+    return await response.blob() as T;
+  }
+  return response.json();
+}
+
+/** Loads the reviewed software offer template without publishing it. */
+export function getReviewedFoodyCatalog(): Promise<FoodyEditableCatalog> {
+  return apiFetch('/api/v1/admin/foody-billing/catalog/reviewed');
+}
+/** Completes a second-factor challenge before the normal session persistence. */
+async function resolveMFASignIn(reply: MFAReply, prompt?: MFAPrompt, baseURL = API_URL): Promise<MFAResponse> {
+  if (!isMFAChallenge(reply)) return requireCompleteAuth(reply);
+  if (!prompt || !reply.challenge) throw new Error('Second-factor sign-in required');
+  return prompt(reply, async (code) => {
+    const response = await portalRequest(API_URL, `${baseURL}/api/v1/auth/mfa/verify`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ challenge: reply.challenge, code }),
+      credentials: 'omit', cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(15_000),
+    });
+    if (!response.ok) throw new Error('Second-factor verification failed');
+    return requireCompleteAuth(await response.json() as MFAReply);
+  });
+}
+
+/** Returns activation and MFA state without secrets. */
+export function getAuthSecurityStatus(): Promise<{ enabled: boolean; mfa_verified: boolean }> {
+  return apiFetch('/api/v1/auth/security');
+}
+/** Replaces MFA and persists the newly verified session only after acknowledgment. */
+export async function replaceAuthenticator(password: string, prompt: MFAPrompt): Promise<void> {
+  const reply = await apiFetch<MFAReply>('/api/v1/auth/mfa/replace', { method: 'POST', body: JSON.stringify({ password }) });
+  const data = await resolveMFASignIn(reply, prompt);
+  if (data.user.role !== 'superadmin') throw new Error('Superadmin required');
+  const session = await bindPortalSession(API_URL, data.token, true);
+  localStorage.setItem('foody_backoffice_portal_session', session);
+  localStorage.setItem('foody_admin_user', JSON.stringify(data.user));
+}
+export interface ConnectionJournalEntry {
+ id: string; occurred_at: string; retain_until: string; action: string; outcome: string; user_id?: number; address?: string; http_status: number;
+}
+/** Reads at most 1,000 verified entries; the API journals each read. */
+export function getConnectionJournal(from: string, to: string): Promise<{ entries: ConnectionJournalEntry[] }> {
+  return apiFetch(`/api/v1/admin/auth/connection-journal?${new URLSearchParams({ from, to })}`);
 }

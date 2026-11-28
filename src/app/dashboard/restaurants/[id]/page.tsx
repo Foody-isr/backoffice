@@ -1,9 +1,11 @@
 'use client';
 
-import { useEffect, useState, useCallback } from 'react';
+import { useEffect, useState, useCallback, useRef } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
 import CopyRestaurantToDev from '@/components/CopyRestaurantToDev';
+import FoodyPrivateOffer from '@/components/FoodyPrivateOffer';
+import RestaurantFeatureAccess from '@/components/RestaurantFeatureAccess';
 import {
   getRestaurant,
   getFeatureCatalog,
@@ -14,27 +16,38 @@ import {
   toggleFeature,
   setRestaurantPlan,
   getPaymentConfig,
+  setVerifoneCardFlow,
+  linkVerifoneCheckoutTheme,
+  syncVerifoneCheckoutTheme,
   updatePaymentConfig,
   getCustomDomain,
   updateCustomDomain,
   getSpokeConfig,
   updateSpokeConfig,
   Restaurant,
-  FeatureMeta,
-  PlanDefinition,
+  FeatureCatalog,
   RestaurantFeature,
   FeatureKey,
   PlanTier,
   SubscriptionDetail,
   PaymentConfigResponse,
   PaymentProvider,
+  VerifoneCardFlow,
   UpdatePaymentConfigInput,
   SpokeConfigResponse,
 } from '@/lib/api';
-import { planColor, capitalize, formatDate, categoryInfo } from '@/lib/utils';
+import { planColor, capitalize, formatDate } from '@/lib/utils';
 import { ArrowLeftIcon } from '@heroicons/react/24/outline';
 
 type Tab = 'features' | 'billing' | 'payment' | 'domain' | 'spoke';
+
+const TABS: { id: Tab; label: string }[] = [
+  { id: 'billing', label: 'Billing & modules' },
+  { id: 'features', label: 'Features & access' },
+  { id: 'payment', label: 'Payment' },
+  { id: 'domain', label: 'Domain' },
+  { id: 'spoke', label: 'Spoke' },
+];
 
 const SUB_STATUS_COLOR: Record<string, string> = {
   trial: 'bg-blue-100 text-blue-700',
@@ -46,27 +59,45 @@ const SUB_STATUS_COLOR: Record<string, string> = {
 
 export default function RestaurantDetailPage() {
   const params = useParams();
-  const router = useRouter();
   const id = Number(params.id);
+  return <RestaurantDetail key={id} id={id} />;
+}
 
-  const [tab, setTab] = useState<Tab>('features');
+function RestaurantDetail({ id }: { id: number }) {
+  const router = useRouter();
+
+  const [tab, setTab] = useState<Tab>('billing');
   const [restaurant, setRestaurant] = useState<Restaurant | null>(null);
-  const [catalog, setCatalog] = useState<FeatureMeta[]>([]);
-  const [plans, setPlans] = useState<PlanDefinition[]>([]);
+  const [catalog, setCatalog] = useState<FeatureCatalog | null>(null);
+  const [catalogError, setCatalogError] = useState(false);
+  const [catalogAttempt, setCatalogAttempt] = useState(0);
+  const [accessLoading, setAccessLoading] = useState(false);
   const [features, setFeatures] = useState<RestaurantFeature[]>([]);
   const [sub, setSub] = useState<SubscriptionDetail | null>(null);
-  const [subLoading, setSubLoading] = useState(false);
+  const [subLoading, setSubLoading] = useState(true);
+  const [subError, setSubError] = useState(false);
+  const [subAttempt, setSubAttempt] = useState(0);
   const [subAction, setSubAction] = useState(false);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState<string | null>(null);
   const [ownerEmailDraft, setOwnerEmailDraft] = useState('');
   const [ownerEmailSaving, setOwnerEmailSaving] = useState(false);
   const [error, setError] = useState('');
+  const hasRestaurant = restaurant !== null;
+  const modular = Boolean(restaurant?.module_access);
 
   // Payment config state
   const [paymentConfig, setPaymentConfig] = useState<PaymentConfigResponse | null>(null);
   const [paymentLoading, setPaymentLoading] = useState(false);
+  const [paymentLoadError, setPaymentLoadError] = useState('');
   const [paymentSaving, setPaymentSaving] = useState(false);
+  const [pendingCardFlow, setPendingCardFlow] = useState<VerifoneCardFlow | null>(null);
+  const cardFlowSaving = pendingCardFlow !== null;
+  const [cardFlowError, setCardFlowError] = useState('');
+  const [themeAction, setThemeAction] = useState<'link' | 'sync' | null>(null);
+  const [themeError, setThemeError] = useState('');
+  const [themeReference, setThemeReference] = useState('');
+  const savedPaymentCreds = useRef<UpdatePaymentConfigInput | null>(null);
   const [paymentProvider, setPaymentProvider] = useState<PaymentProvider>('payplus');
   const [paymentCreds, setPaymentCreds] = useState<UpdatePaymentConfigInput>({ provider: 'payplus' });
 
@@ -91,15 +122,10 @@ export default function RestaurantDetailPage() {
 
   const loadData = useCallback(async () => {
     try {
-      const [restData, catalogData] = await Promise.all([
-        getRestaurant(id),
-        getFeatureCatalog(),
-      ]);
+      const restData = await getRestaurant(id);
       setRestaurant(restData.restaurant);
       setOwnerEmailDraft(restData.restaurant.owner?.email || '');
       setFeatures(restData.restaurant.features || []);
-      setCatalog(catalogData.features);
-      setPlans(catalogData.plans);
     } catch (e: unknown) {
       setError(e instanceof Error ? e.message : 'Failed to load');
     } finally {
@@ -112,31 +138,68 @@ export default function RestaurantDetailPage() {
   }, [loadData]);
 
   useEffect(() => {
-    if (tab !== 'billing' || sub !== null) return;
+    if (tab !== 'features') return;
+    const request = new AbortController();
+    setCatalogError(false);
+    getFeatureCatalog(request.signal).then(setCatalog, () => {
+      if (!request.signal.aborted) setCatalogError(true);
+    });
+    return () => request.abort();
+  }, [tab, catalogAttempt]);
+
+  useEffect(() => {
+    if (tab !== 'billing' || !hasRestaurant || modular) return;
+    let current = true;
     setSubLoading(true);
+    setSubError(false);
     getRestaurantSubscription(id)
-      .then((d) => setSub(d.subscription))
-      .catch(() => {})
-      .finally(() => setSubLoading(false));
-  }, [tab, id, sub]);
+      .then((data) => { if (current) setSub(data.subscription); })
+      .catch((e: unknown) => {
+        if (!current) return;
+        setSub(null);
+        if (!(e instanceof Error && e.message === 'subscription not found')) setSubError(true);
+      })
+      .finally(() => { if (current) setSubLoading(false); });
+    return () => { current = false; };
+  }, [tab, id, hasRestaurant, modular, subAttempt]);
+
+  function openTab(next: Tab) {
+    if (next === tab) return;
+    setTab(next);
+    if (next === 'features' && modular) {
+      setAccessLoading(true);
+      void loadData().finally(() => setAccessLoading(false));
+    }
+  }
 
   useEffect(() => {
     if (tab !== 'payment' || paymentConfig !== null) return;
+    setPaymentLoadError('');
     setPaymentLoading(true);
     getPaymentConfig(id)
       .then((cfg) => {
         setPaymentConfig(cfg);
         setPaymentProvider(cfg.provider);
-        setPaymentCreds({
+        const loadedCreds: UpdatePaymentConfigInput = {
           provider: cfg.provider,
           verifone_environment: cfg.verifone_environment || 'sandbox',
           verifone_stored_credential_model: cfg.verifone_stored_credential_model,
           verifone_token_charging_enabled: cfg.verifone_token_charging_enabled || false,
           verifone_invoice4u_enabled: cfg.verifone_invoice4u_enabled || false,
           verifone_invoice4u_receipt_type: cfg.verifone_invoice4u_receipt_type || '',
-        });
+          verifone_apple_pay_enabled: cfg.verifone_apple_pay_enabled || false,
+          verifone_google_pay_enabled: cfg.verifone_google_pay_enabled || false,
+          verifone_checkout_theme_enabled: cfg.verifone_checkout_theme?.enabled || false,
+          verifone_direct_apple_pay_enabled: cfg.verifone_direct_apple_pay_enabled || false,
+          verifone_direct_google_pay_enabled: cfg.verifone_direct_google_pay_enabled || false,
+          verifone_apple_pay_domain: cfg.verifone_apple_pay_domain ?? '',
+          verifone_google_pay_gateway_merchant_id: cfg.verifone_google_pay_gateway_merchant_id ?? '',
+          verifone_google_pay_merchant_id: cfg.verifone_google_pay_merchant_id ?? '',
+        };
+        savedPaymentCreds.current = loadedCreds;
+        setPaymentCreds(loadedCreds);
       })
-      .catch(() => {})
+      .catch((error: unknown) => setPaymentLoadError(error instanceof Error ? error.message : 'Payment settings could not be loaded. Reload before making changes.'))
       .finally(() => setPaymentLoading(false));
   }, [tab, id, paymentConfig]);
 
@@ -298,8 +361,28 @@ export default function RestaurantDetailPage() {
         input.verifone_checkout_payment_contract_id = paymentCreds.verifone_checkout_payment_contract_id;
         input.verifone_token_payment_contract_id = paymentCreds.verifone_token_payment_contract_id;
         input.verifone_installments_payment_contract_id = paymentCreds.verifone_installments_payment_contract_id;
+        input.verifone_apple_pay_payment_contract_id = paymentCreds.verifone_apple_pay_payment_contract_id;
+        input.verifone_google_pay_payment_contract_id = paymentCreds.verifone_google_pay_payment_contract_id;
+        input.verifone_apple_pay_enabled = paymentCreds.verifone_apple_pay_enabled || false;
+        input.verifone_google_pay_enabled = paymentCreds.verifone_google_pay_enabled || false;
+        input.verifone_checkout_theme_enabled = paymentCreds.verifone_checkout_theme_enabled || false;
         input.verifone_token_scope = paymentCreds.verifone_token_scope;
         input.verifone_public_key_alias = paymentCreds.verifone_public_key_alias;
+        input.verifone_public_key = paymentCreds.verifone_public_key;
+        input.verifone_direct_apple_pay_enabled = paymentCreds.verifone_direct_apple_pay_enabled;
+        input.verifone_direct_google_pay_enabled = paymentCreds.verifone_direct_google_pay_enabled;
+        input.verifone_direct_apple_pay_contract_id = paymentCreds.verifone_direct_apple_pay_contract_id;
+        input.verifone_direct_google_pay_contract_id = paymentCreds.verifone_direct_google_pay_contract_id;
+        if (paymentCreds.verifone_apple_pay_domain !== (paymentConfig?.verifone_apple_pay_domain ?? '')) {
+          input.verifone_apple_pay_domain = paymentCreds.verifone_apple_pay_domain;
+        }
+        input.verifone_apple_pay_domain_association = paymentCreds.verifone_apple_pay_domain_association;
+        if (paymentCreds.verifone_google_pay_gateway_merchant_id !== (paymentConfig?.verifone_google_pay_gateway_merchant_id ?? '')) {
+          input.verifone_google_pay_gateway_merchant_id = paymentCreds.verifone_google_pay_gateway_merchant_id;
+        }
+        if (paymentCreds.verifone_google_pay_merchant_id !== (paymentConfig?.verifone_google_pay_merchant_id ?? '')) {
+          input.verifone_google_pay_merchant_id = paymentCreds.verifone_google_pay_merchant_id;
+        }
         input.verifone_token_charging_enabled = paymentCreds.verifone_token_charging_enabled || false;
         input.verifone_invoice4u_enabled = paymentCreds.verifone_invoice4u_enabled || false;
         input.verifone_invoice4u_receipt_type = paymentCreds.verifone_invoice4u_receipt_type || '';
@@ -321,9 +404,42 @@ export default function RestaurantDetailPage() {
     }
   }
 
-  function isFeatureEnabled(key: FeatureKey): boolean {
-    const f = features.find((f) => f.feature_key === key);
-    return f?.enabled ?? false;
+  async function handleCardFlowChange(mode: VerifoneCardFlow) {
+    setCardFlowError('');
+    setPendingCardFlow(mode);
+    try {
+      const saved = await setVerifoneCardFlow(id, mode);
+      setPaymentConfig((cfg) => cfg && {
+        ...cfg,
+        verifone_direct_card_enabled: saved.mode === 'integrated',
+        verifone_checkout_iframe_enabled: saved.mode === 'iframe',
+      });
+    } catch (error: unknown) {
+      setCardFlowError(error instanceof Error ? error.message : 'Could not save the card payment flow.');
+      setPaymentConfig(null); // Read the saved choice if the update response was lost.
+    } finally {
+      setPendingCardFlow(null);
+    }
+  }
+
+  async function handleThemeUpdate(action: 'link' | 'sync') {
+    setThemeError('');
+    setThemeAction(action);
+    try {
+      const theme = action === 'link'
+        ? await linkVerifoneCheckoutTheme(id, themeReference.trim())
+        : await syncVerifoneCheckoutTheme(id);
+      setPaymentConfig((config) => config && { ...config, verifone_checkout_theme: theme });
+      setPaymentCreds((creds) => ({ ...creds, verifone_checkout_theme_enabled: theme.enabled }));
+      if (savedPaymentCreds.current) {
+        savedPaymentCreds.current = { ...savedPaymentCreds.current, verifone_checkout_theme_enabled: theme.enabled };
+      }
+      if (action === 'link') setThemeReference('');
+    } catch (error: unknown) {
+      setThemeError(error instanceof Error ? error.message : 'Could not update the Verifone theme');
+    } finally {
+      setThemeAction(null);
+    }
   }
 
   if (loading) {
@@ -338,14 +454,21 @@ export default function RestaurantDetailPage() {
     return <div className="p-4 bg-red-50 text-red-600 rounded-lg">{error || 'Not found'}</div>;
   }
 
-  // Group features by category
-  const grouped = catalog.reduce<Record<string, FeatureMeta[]>>((acc, f) => {
-    if (!acc[f.category]) acc[f.category] = [];
-    acc[f.category].push(f);
-    return acc;
-  }, {});
+  const checkoutTheme = paymentConfig?.verifone_checkout_theme;
+  const paymentSettingsSaved = paymentConfig?.provider === paymentProvider && JSON.stringify(paymentCreds) === JSON.stringify(savedPaymentCreds.current);
+  const savedCardFlow = paymentConfig?.provider === 'verifone'
+    ? paymentConfig.verifone_direct_card_enabled ? 'integrated'
+      : paymentConfig.verifone_checkout_iframe_enabled ? 'iframe' : 'hosted'
+    : null;
+  const cardFlowRequirement = paymentConfig?.verifone_environment === 'production'
+    ? 'The Foody card form is available in CST Sandbox.'
+    : restaurant.currency && restaurant.currency !== 'ILS'
+      ? 'The Foody card form is available for restaurants priced in ILS.'
+      : !paymentConfig?.verifone_public_key_configured || !paymentConfig.masked_verifone_public_key_alias
+        ? 'Save the Verifone public key and its alias below to enable the Foody card form.'
+        : '';
 
-  const categoryOrder = ['core', 'ordering', 'operations', 'intelligence', 'notifications'];
+  const plans = catalog?.plans ?? [];
 
   return (
     <div>
@@ -357,7 +480,7 @@ export default function RestaurantDetailPage() {
         >
           <ArrowLeftIcon className="w-4 h-4" /> Back
         </button>
-        <div className="flex items-center justify-between">
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h1 className="text-2xl font-bold text-gray-900">{restaurant.name}</h1>
             <p className="text-sm text-gray-500 mt-1">
@@ -365,47 +488,52 @@ export default function RestaurantDetailPage() {
             </p>
           </div>
           <CopyRestaurantToDev restaurant={restaurant} />
-          {restaurant.plan ? (
+          {modular ? (
+            <span className="rounded-md bg-gray-100 px-2.5 py-1 text-xs font-semibold text-gray-700">Sandbox modules</span>
+          ) : restaurant.plan && (
             <span className={`px-3 py-1 rounded-full text-sm font-bold ${planColor(restaurant.plan.plan_tier)}`}>
-              {capitalize(restaurant.plan.plan_tier)}
-            </span>
-          ) : (
-            <span className="px-3 py-1 rounded-full text-sm font-bold bg-amber-100 text-amber-700">
-              No Plan
+              Legacy {capitalize(restaurant.plan.plan_tier)}
             </span>
           )}
         </div>
       </div>
 
       {/* Tabs */}
-      <div className="flex gap-1 mb-6 border-b border-gray-200">
-        {(['features', 'billing', 'payment', 'domain', 'spoke'] as Tab[]).map((t) => (
+      <nav aria-label="Restaurant settings" className="mb-6 flex flex-wrap gap-1 border-b border-gray-200">
+        {TABS.map(({ id: value, label }) => (
           <button
-            key={t}
-            onClick={() => setTab(t)}
-            className={`px-4 py-2 text-sm font-medium capitalize transition border-b-2 -mb-px ${
-              tab === t
+            type="button"
+            key={value}
+            aria-current={tab === value}
+            onClick={() => openTab(value)}
+            className={`px-4 py-2 text-sm font-medium transition border-b-2 -mb-px ${
+              tab === value
                 ? 'border-brand-500 text-brand-600'
                 : 'border-transparent text-gray-500 hover:text-gray-700'
             }`}
           >
-            {t}
+            {label}
           </button>
         ))}
-      </div>
+      </nav>
 
       {tab === 'billing' && (
         <div className="space-y-6">
-          {subLoading ? (
+          {!modular && (subLoading ? (
             <div className="flex justify-center py-12">
               <div className="animate-spin w-8 h-8 border-4 border-brand-500 border-t-transparent rounded-full" />
+            </div>
+          ) : subError ? (
+            <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-red-50 p-4 text-sm text-red-800">
+              <p>The existing subscription could not be loaded.</p>
+              <button type="button" className="rounded-md border border-red-200 bg-white px-3 py-1.5" onClick={() => setSubAttempt(subAttempt + 1)}>Retry</button>
             </div>
           ) : sub ? (
             <>
               {/* Subscription status card */}
               <div className="bg-white rounded-xl border border-gray-200 p-6">
                 <div className="flex items-center justify-between mb-4">
-                  <h2 className="text-lg font-semibold text-gray-900">Subscription</h2>
+                  <h2 className="text-lg font-semibold text-gray-900">Legacy subscription</h2>
                   <span className={`px-2.5 py-0.5 rounded-full text-xs font-semibold ${SUB_STATUS_COLOR[sub.status] ?? 'bg-gray-100 text-gray-500'}`}>
                     {sub.status.replace('_', ' ')}
                   </span>
@@ -489,13 +617,15 @@ export default function RestaurantDetailPage() {
               )}
             </>
           ) : (
-            <p className="text-sm text-gray-400">No subscription found for this restaurant.</p>
-          )}
+            <p className="rounded-xl border border-gray-200 bg-white p-5 text-sm text-gray-600">No legacy subscription is recorded for this restaurant.</p>
+          ))}
+          <FoodyPrivateOffer restaurantId={id} modular={modular} />
         </div>
       )}
 
       {tab === 'payment' && (
         <div className="space-y-6">
+          {paymentLoadError && <p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">{paymentLoadError} Reload this page before making changes.</p>}
           {paymentLoading ? (
             <div className="flex justify-center py-12">
               <div className="animate-spin w-8 h-8 border-4 border-brand-500 border-t-transparent rounded-full" />
@@ -536,10 +666,12 @@ export default function RestaurantDetailPage() {
                 <label className="block text-sm font-medium text-gray-700 mb-2">Provider</label>
                 <select
                   value={paymentProvider}
+                  disabled={themeAction !== null || cardFlowSaving}
                   onChange={(e) => {
                     const v = e.target.value as PaymentProvider;
                     setPaymentProvider(v);
-                    setPaymentCreds({ provider: v });
+                    setPaymentCreds(savedPaymentCreds.current?.provider === v ? savedPaymentCreds.current : { provider: v });
+                    setCardFlowError('');
                   }}
                   className="w-full max-w-xs px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-brand-500"
                 >
@@ -559,8 +691,9 @@ export default function RestaurantDetailPage() {
                     Initial Checkout uses the CVV contract. Customer-present saved-card charges use the separately configured no-CVV contract and remain disabled until explicitly enabled. Configure the signed webhook in Verifone Central as <code>/api/v1/webhooks/verifone/{id}</code>.
                   </p>
                   <div>
-                    <label className="block text-xs font-medium text-gray-500 mb-1">Environment</label>
+                    <label htmlFor="verifone-environment" className="block text-xs font-medium text-gray-500 mb-1">Environment</label>
                     <select
+                      id="verifone-environment"
                       value={paymentCreds.verifone_environment || 'sandbox'}
                       onChange={(e) => setPaymentCreds({ ...paymentCreds, verifone_environment: e.target.value as 'sandbox' | 'production' })}
                       className="w-full max-w-xs px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-brand-500"
@@ -569,6 +702,33 @@ export default function RestaurantDetailPage() {
                       <option value="production">EMEA Production</option>
                     </select>
                   </div>
+                  <fieldset className="space-y-2" disabled={!paymentSettingsSaved || cardFlowSaving || paymentSaving || themeAction !== null || !!paymentLoadError}>
+                    <legend className="mb-2 text-sm font-semibold text-gray-800">Card payment flow</legend>
+                    <div className="grid max-w-3xl gap-2 sm:grid-cols-3">
+                      {([
+                        { mode: 'hosted', title: 'Verifone Checkout', description: 'The customer opens the Verifone payment page.' },
+                        { mode: 'iframe', title: 'Verifone iframe', description: 'Verifone hosts the card form inside the restaurant’s online checkout.' },
+                        { mode: 'integrated', title: 'Foody · Verifone.js', description: 'The customer enters their card in the Foody card form.' },
+                      ] as const).map(({ mode, title, description }) => (
+                        <label key={mode} className="flex items-start gap-2 rounded-lg border border-gray-300 p-3 text-sm has-[:checked]:border-brand-600 has-[:checked]:bg-brand-50 has-[:disabled]:opacity-60">
+                          <input type="radio" name="verifone-card-flow" value={mode} checked={(pendingCardFlow ?? savedCardFlow) === mode}
+                            disabled={mode === 'integrated' && !!cardFlowRequirement || mode === 'iframe' && !!restaurant.currency && restaurant.currency !== 'ILS'}
+                            onChange={() => handleCardFlowChange(mode)} aria-describedby="verifone-card-flow-help"
+                            className="mt-1 accent-brand-600" />
+                          <span><strong>{title}</strong>
+                            <span className="mt-1 block text-xs leading-5 text-gray-600">{description}</span>
+                          </span>
+                        </label>
+                      ))}
+                    </div>
+                    <p id="verifone-card-flow-help" role="status" className="max-w-2xl text-xs leading-5 text-gray-600">
+                      {cardFlowSaving ? 'Saving the card payment flow…' : !paymentSettingsSaved
+                        ? 'Save Payment Config below before choosing a flow.'
+                        : 'Selecting a flow saves it immediately for this restaurant. Test with a new card on a fixed-price prepaid pickup or delivery order.'}
+                      {paymentSettingsSaved && cardFlowRequirement && ` ${cardFlowRequirement}`}
+                    </p>
+                    {cardFlowError && <p role="alert" className="text-sm text-red-700">{cardFlowError}</p>}
+                  </fieldset>
                   {([
                     ['verifone_user_id', 'User ID', paymentConfig?.masked_verifone_user_id],
                     ['verifone_api_key', 'API Key', paymentConfig?.masked_verifone_api_key],
@@ -577,7 +737,6 @@ export default function RestaurantDetailPage() {
                     ['verifone_token_payment_contract_id', 'Token contract (no CVV)', paymentConfig?.masked_verifone_token_payment_contract_id],
                     ['verifone_installments_payment_contract_id', 'Installments contract', paymentConfig?.masked_verifone_installments_payment_contract_id],
                     ['verifone_token_scope', 'Token scope', paymentConfig?.masked_verifone_token_scope],
-                    ['verifone_public_key_alias', 'Public-key alias', paymentConfig?.masked_verifone_public_key_alias],
                   ] as const).map(([field, label, masked]) => (
                     <div key={field}>
                       <label className="block text-xs font-medium text-gray-500 mb-1">{label}</label>
@@ -591,6 +750,181 @@ export default function RestaurantDetailPage() {
                       />
                     </div>
                   ))}
+                  <fieldset className="space-y-3 border-t border-gray-200 pt-4">
+                    <legend className="text-sm font-semibold text-gray-700">Verifone.js encryption key</legend>
+                    <p id="verifone-capture-key-help" className="max-w-md text-xs leading-5 text-gray-500">
+                      Use the public key and alias issued for this restaurant&apos;s Verifone organization and environment. Enter the corresponding key when you change either.
+                    </p>
+                    <div className="max-w-md">
+                      <label htmlFor="verifone-key-alias" className="mb-1 block text-xs font-medium text-gray-500">Public key alias</label>
+                      <input id="verifone-key-alias" type="text" autoComplete="off" maxLength={80}
+                        placeholder={paymentConfig?.masked_verifone_public_key_alias || 'Enter the alias'}
+                        value={paymentCreds.verifone_public_key_alias ?? ''}
+                        onChange={(e) => setPaymentCreds({ ...paymentCreds, verifone_public_key_alias: e.target.value || undefined })}
+                        className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-brand-500" />
+                    </div>
+                    <div className="max-w-md">
+                      <label htmlFor="verifone-public-key" className="mb-1 block text-xs font-medium text-gray-500">Public key</label>
+                      <textarea id="verifone-public-key" rows={4} maxLength={65536} spellCheck={false}
+                        aria-describedby="verifone-capture-key-help"
+                        placeholder={paymentConfig?.verifone_public_key_configured ? 'Key saved. Paste a new key to replace it.' : 'Paste the public key from Verifone'}
+                        value={paymentCreds.verifone_public_key ?? ''}
+                        onChange={(e) => setPaymentCreds({ ...paymentCreds, verifone_public_key: e.target.value.trim() ? e.target.value : undefined })}
+                        className="w-full rounded-lg border border-gray-300 px-3 py-2 font-mono text-sm focus:outline-none focus:ring-2 focus:ring-brand-500" />
+                      {paymentConfig?.verifone_public_key_configured && (
+                        <label className="mt-2 flex items-start gap-2 text-xs text-gray-700">
+                          <input type="checkbox" disabled={savedCardFlow === 'integrated'} checked={paymentCreds.verifone_public_key === ''}
+                            onChange={(e) => setPaymentCreds({ ...paymentCreds, verifone_public_key: e.target.checked ? '' : undefined })} />
+                          Remove the saved public key on save
+                        </label>
+                      )}
+                    </div>
+                    {savedCardFlow === 'integrated' && <p className="text-xs text-gray-500">Select Verifone Checkout before removing the key or leaving CST.</p>}
+                  </fieldset>
+                  <fieldset className="space-y-5 border-t border-gray-200 pt-4">
+                    <legend className="text-sm font-semibold text-gray-700">Wallets in the Foody checkout</legend>
+                    {paymentCreds.verifone_invoice4u_enabled && paymentCreds.verifone_invoice4u_receipt_type !== 'FULL_RECEIPT' && (
+                      <p className="text-xs leading-5 text-amber-800">Direct wallets with Invoice4U require the Full receipt setting. Detailed invoices use the existing payment methods.</p>
+                    )}
+                    <div className="grid gap-5 xl:grid-cols-2">
+                      <section className="space-y-3">
+                        <label className="flex items-start gap-2 text-sm font-medium text-gray-800">
+                          <input type="checkbox" className="mt-0.5" checked={paymentCreds.verifone_direct_apple_pay_enabled ?? false}
+                            onChange={(event) => setPaymentCreds({ ...paymentCreds, verifone_direct_apple_pay_enabled: event.target.checked })} />
+                          Enable direct Apple Pay
+                        </label>
+                        <p className="text-xs leading-5 text-gray-600">In Verifone Central, select Apple Pay for Web with direct API enabled. Save the domain and association file below, verify the domain in Central, then enable the button.</p>
+                        <label className="block text-xs font-medium text-gray-600">
+                          Apple Pay checkout domain
+                          <input type="text" autoComplete="off" maxLength={253} placeholder="checkout.restaurant.example"
+                            value={paymentCreds.verifone_apple_pay_domain ?? ''}
+                            onChange={(event) => setPaymentCreds({ ...paymentCreds, verifone_apple_pay_domain: event.target.value })}
+                            className="mt-1 block w-full rounded-lg border border-gray-300 px-3 py-2 text-sm" />
+                        </label>
+                        <label className="block text-xs font-medium text-gray-600">
+                          Apple domain association file contents
+                          <textarea rows={3} maxLength={32768} spellCheck={false}
+                            placeholder={paymentConfig?.verifone_apple_pay_association_configured ? 'File saved. Paste the contents to replace it.' : 'Paste the file downloaded from Verifone Central'}
+                            value={paymentCreds.verifone_apple_pay_domain_association ?? ''}
+                            onChange={(event) => setPaymentCreds({ ...paymentCreds, verifone_apple_pay_domain_association: event.target.value || undefined })}
+                            className="mt-1 block w-full rounded-lg border border-gray-300 px-3 py-2 font-mono text-sm" />
+                        </label>
+                        <label className="block text-xs font-medium text-gray-600">
+                          Direct Apple Pay contract UUID
+                          <input type="password" autoComplete="new-password" maxLength={36}
+                            placeholder={paymentConfig?.masked_verifone_direct_apple_pay_contract_id || 'Verifone Apple Pay for Web contract'}
+                            value={paymentCreds.verifone_direct_apple_pay_contract_id ?? ''}
+                            onChange={(event) => setPaymentCreds({ ...paymentCreds, verifone_direct_apple_pay_contract_id: event.target.value.trim() || undefined })}
+                            className="mt-1 block w-full rounded-lg border border-gray-300 px-3 py-2 text-sm" />
+                        </label>
+                      </section>
+                      <section className="space-y-3">
+                        <label className="flex items-start gap-2 text-sm font-medium text-gray-800">
+                          <input type="checkbox" className="mt-0.5" checked={paymentCreds.verifone_direct_google_pay_enabled ?? false}
+                            onChange={(event) => setPaymentCreds({ ...paymentCreds, verifone_direct_google_pay_enabled: event.target.checked })} />
+                          Enable direct Google Pay
+                        </label>
+                        <p className="text-xs leading-5 text-gray-600">Use the gateway merchant ID issued by Verifone for this environment. Google supplies the production merchant ID after approving the website integration.</p>
+                        {([
+                          ['verifone_google_pay_gateway_merchant_id', 'Verifone gateway merchant ID'],
+                          ['verifone_google_pay_merchant_id', 'Google Pay merchant ID'],
+                          ['verifone_direct_google_pay_contract_id', 'Direct Google Pay contract UUID'],
+                        ] as const).map(([field, label]) => (
+                          <label key={field} className="block text-xs font-medium text-gray-600">
+                            {label}
+                            <input type={field === 'verifone_direct_google_pay_contract_id' ? 'password' : 'text'}
+                              autoComplete={field === 'verifone_direct_google_pay_contract_id' ? 'new-password' : 'off'}
+                              maxLength={field === 'verifone_direct_google_pay_contract_id' ? 36 : 100}
+                              placeholder={field === 'verifone_direct_google_pay_contract_id' ? paymentConfig?.masked_verifone_direct_google_pay_contract_id : undefined}
+                              value={paymentCreds[field] ?? ''}
+                              onChange={(event) => setPaymentCreds({ ...paymentCreds, [field]: event.target.value.trim() || (field === 'verifone_direct_google_pay_contract_id' ? undefined : '') })}
+                              className="mt-1 block w-full rounded-lg border border-gray-300 px-3 py-2 text-sm" />
+                          </label>
+                        ))}
+                      </section>
+                    </div>
+                  </fieldset>
+                  <fieldset disabled={themeAction !== null || paymentSaving || cardFlowSaving} className="space-y-3 border-t border-gray-200 pt-4">
+                    <legend className="text-sm font-semibold text-gray-700">Verifone Checkout appearance</legend>
+                    <p className="max-w-2xl text-xs leading-5 text-gray-500">
+                      Checkout follows the customer&apos;s ordering language. The selected theme applies to new hosted and embedded Checkout sessions.
+                    </p>
+                    <label className="flex items-start gap-2 text-sm text-gray-700">
+                      <input type="checkbox" className="mt-0.5" disabled={!checkoutTheme?.ready && !paymentCreds.verifone_checkout_theme_enabled}
+                        checked={paymentCreds.verifone_checkout_theme_enabled || false}
+                        onChange={(e) => setPaymentCreds({ ...paymentCreds, verifone_checkout_theme_enabled: e.target.checked })} />
+                      <span>Use the selected Checkout theme</span>
+                    </label>
+                    <p role="status" className="text-xs leading-5 text-gray-500">
+                      {checkoutTheme?.ready && (
+                        <>
+                          {checkoutTheme.source === 'portal' ? 'Verifone Central theme linked.' :
+                            `Published branding synchronized${checkoutTheme.synced_at ? ` on ${formatDate(checkoutTheme.synced_at)}` : ''}.`}
+                          {checkoutTheme.theme_id && <> <code className="break-all">{checkoutTheme.theme_id}</code></>}
+                          {checkoutTheme.outdated && ' Published branding has changed. Synchronize again to update new links.'}
+                        </>
+                      )}
+                      {!checkoutTheme?.enabled && ' The Verifone account default is used.'}
+                      {checkoutTheme?.enabled && !checkoutTheme.ready && 'The active theme is unavailable for this configuration. Disable it or link a theme for this organization and environment.'}
+                    </p>
+                    <div className="max-w-2xl space-y-2">
+                      <label htmlFor="verifone-theme-reference" className="block text-xs font-medium text-gray-600">Verifone theme name or ID</label>
+                      <p id="verifone-theme-reference-help" className="text-xs leading-5 text-gray-500">
+                        In Verifone Central, save the theme under Administration → Checkout Themes in this restaurant&apos;s Verifone organization and environment. Enter its exact name or UUID.
+                      </p>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <input id="verifone-theme-reference" type="text" autoComplete="off" maxLength={255}
+                          aria-describedby="verifone-theme-reference-help" value={themeReference}
+                          onChange={(e) => setThemeReference(e.target.value)}
+                          className="w-full max-w-sm rounded-lg border border-gray-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-brand-500" />
+                        <button type="button" onClick={() => handleThemeUpdate('link')} disabled={!paymentSettingsSaved || !themeReference.trim()}
+                          className="rounded-lg border border-gray-300 px-3 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-brand-500 disabled:cursor-not-allowed disabled:opacity-50">
+                          {themeAction === 'link' ? 'Linking Verifone theme...' : 'Link Verifone theme'}
+                        </button>
+                      </div>
+                    </div>
+                    <button type="button" onClick={() => handleThemeUpdate('sync')} disabled={!paymentSettingsSaved}
+                      className="rounded-lg border border-gray-300 px-3 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-brand-500 disabled:cursor-not-allowed disabled:opacity-50">
+                      {themeAction === 'sync' ? 'Synchronizing logo and colors...' : 'Synchronize published logo and colors'}
+                    </button>
+                    <p className="max-w-2xl text-xs leading-5 text-gray-500">
+                      Save payment settings before linking or synchronizing. Synchronization uses the published logo in PNG, JPEG or WebP over public HTTPS. Disable the theme before changing organization or environment. Apple Pay and Google Pay&apos;s native sheets keep their own appearance.
+                    </p>
+                    {themeError && <p role="alert" className="text-sm text-red-700">{themeError}</p>}
+                  </fieldset>
+                  <fieldset className="space-y-4 border-t border-gray-200 pt-4">
+                    <legend className="text-sm font-semibold text-gray-700">Wallets on the hosted payment page</legend>
+                    <p className="max-w-2xl text-xs leading-5 text-gray-500">
+                      Enable only after Verifone confirms ABS support, activates the wallet in the same organization as its contract, and approves SCA compliance NONE. These choices appear on Verifone&apos;s page, not as native Foody buttons.
+                    </p>
+                    {([
+                      ['Apple Pay', 'verifone_apple_pay_enabled', 'verifone_apple_pay_payment_contract_id', paymentConfig?.masked_verifone_apple_pay_payment_contract_id],
+                      ['Google Pay', 'verifone_google_pay_enabled', 'verifone_google_pay_payment_contract_id', paymentConfig?.masked_verifone_google_pay_payment_contract_id],
+                    ] as const).map(([name, enabledField, contractField, masked]) => (
+                      <div key={enabledField} className="space-y-2">
+                        <label className="flex items-start gap-2 text-sm text-gray-700">
+                          <input type="checkbox" checked={paymentCreds[enabledField] || false}
+                            onChange={(e) => setPaymentCreds({ ...paymentCreds, [enabledField]: e.target.checked })}
+                            aria-describedby={contractField + '-help'} className="mt-0.5" />
+                          <span>Enable {name} in hosted Checkout</span>
+                        </label>
+                        <div className="max-w-md">
+                          <label htmlFor={contractField} className="mb-1 block text-xs font-medium text-gray-500">{name} payment contract</label>
+                          <input id={contractField} type="password" autoComplete="new-password"
+                            placeholder={masked || 'Confirmed payment contract UUID'}
+                            value={paymentCreds[contractField] || ''}
+                            onChange={(e) => setPaymentCreds({ ...paymentCreds, [contractField]: e.target.value.trim() || undefined })}
+                            className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-brand-500" />
+                          <p id={contractField + '-help'} className="mt-1 text-xs leading-5 text-gray-500">
+                            Required when enabled. Never inferred from the CVV or No-CVV contract. Leave blank to retain the saved value.
+                          </p>
+                        </div>
+                      </div>
+                    ))}
+                    <p className="max-w-2xl text-xs leading-5 text-gray-500">
+                      Fixed-amount, immediate payments only. Card saving, installments, weighted holds and catering guarantees stay card-only. Disable wallets before changing environment; confirm that environment&apos;s contracts before re-enabling. Verify Invoice4U issuance separately during acceptance tests.
+                    </p>
+                  </fieldset>
                   <div>
                     <label className="block text-xs font-medium text-gray-500 mb-1">Stored credential model</label>
                     <select
@@ -803,7 +1137,7 @@ export default function RestaurantDetailPage() {
               {/* Save button */}
               <button
                 onClick={handlePaymentSave}
-                disabled={paymentSaving}
+                disabled={paymentSaving || cardFlowSaving || themeAction !== null || paymentLoading || !paymentConfig || !!paymentLoadError}
                 className="px-5 py-2 bg-brand-600 hover:bg-brand-700 text-white text-sm font-medium rounded-lg disabled:opacity-50 transition"
               >
                 {paymentSaving ? 'Saving...' : 'Save Payment Config'}
@@ -899,10 +1233,10 @@ export default function RestaurantDetailPage() {
                         {/* Option A — A Record (works everywhere) */}
                         <div className="mb-3">
                           <p className="text-xs font-semibold text-gray-700 mb-1">Option A &mdash; A Record <span className="font-normal text-green-600">(recommended, works with all providers)</span></p>
-                          <div className="bg-gray-50 rounded-lg border border-gray-200 overflow-hidden">
-                            <table className="w-full text-xs">
+                          <div className="table-scroll" role="region" aria-label="DNS A record" tabIndex={0}>
+                            <table className="data-table text-xs">
                               <thead>
-                                <tr className="bg-gray-100 text-gray-600">
+                                <tr>
                                   <th className="px-3 py-2 text-left font-medium">Type</th>
                                   <th className="px-3 py-2 text-left font-medium">Name / Host</th>
                                   <th className="px-3 py-2 text-left font-medium">Value / Points to</th>
@@ -927,10 +1261,10 @@ export default function RestaurantDetailPage() {
                         {/* Option B — CNAME (if supported) */}
                         <div>
                           <p className="text-xs font-semibold text-gray-700 mb-1">Option B &mdash; CNAME Record <span className="font-normal text-gray-400">(only if the provider supports CNAME on root domain)</span></p>
-                          <div className="bg-gray-50 rounded-lg border border-gray-200 overflow-hidden">
-                            <table className="w-full text-xs">
+                          <div className="table-scroll" role="region" aria-label="DNS CNAME record" tabIndex={0}>
+                            <table className="data-table text-xs">
                               <thead>
-                                <tr className="bg-gray-100 text-gray-600">
+                                <tr>
                                   <th className="px-3 py-2 text-left font-medium">Type</th>
                                   <th className="px-3 py-2 text-left font-medium">Name / Host</th>
                                   <th className="px-3 py-2 text-left font-medium">Value / Points to</th>
@@ -1096,8 +1430,8 @@ export default function RestaurantDetailPage() {
       )}
 
       {tab === 'features' && (
-      <>{/* Restaurant Info */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 mb-8">
+      <div className="space-y-6">
+      <div className={`grid gap-6 ${!modular && catalog ? 'lg:grid-cols-3' : 'lg:grid-cols-2'}`}>
         <div className="bg-white rounded-xl border border-gray-200 p-5">
           <h3 className="text-sm font-semibold text-gray-500 mb-3">Details</h3>
           <div className="space-y-2 text-sm">
@@ -1176,8 +1510,8 @@ export default function RestaurantDetailPage() {
           )}
         </div>
 
-        <div className="bg-white rounded-xl border border-gray-200 p-5">
-          <h3 className="text-sm font-semibold text-gray-500 mb-3">Plan & Limits</h3>
+        {!modular && catalog && <div className="bg-white rounded-xl border border-gray-200 p-5">
+          <h3 className="text-sm font-semibold text-gray-500 mb-3">Legacy plan &amp; limits</h3>
           {restaurant.plan ? (
             <div className="space-y-2 text-sm">
               <div className="flex justify-between">
@@ -1193,7 +1527,7 @@ export default function RestaurantDetailPage() {
                 </span>
               </div>
               <hr className="my-2" />
-              <p className="text-xs text-gray-400 mb-2">Change plan:</p>
+              <p className="text-xs text-gray-400 mb-2">Change legacy plan</p>
               <div className="flex gap-2">
                 {plans.map((p) => (
                   <button
@@ -1219,7 +1553,7 @@ export default function RestaurantDetailPage() {
                 </svg>
                 <span className="text-sm font-medium">No plan assigned</span>
               </div>
-              <p className="text-xs text-gray-400">Assign a plan to enable feature gating for this restaurant.</p>
+              <p className="text-xs text-gray-400">Assign an existing tier for this restaurant.</p>
               <div className="flex gap-2">
                 {plans.map((p) => (
                   <button
@@ -1234,83 +1568,20 @@ export default function RestaurantDetailPage() {
               </div>
             </div>
           )}
+        </div>}
+      </div>
+
+      {catalogError ? (
+        <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-red-50 p-4 text-sm text-red-800">
+          <p>Feature settings could not be loaded.</p>
+          <button type="button" className="rounded-md border border-red-200 bg-white px-3 py-1.5" onClick={() => setCatalogAttempt(catalogAttempt + 1)}>Retry</button>
         </div>
-      </div>
-
-      {/* Feature Flags */}
-      <div className="mb-4">
-        <h2 className="text-lg font-bold text-gray-900">Feature Flags</h2>
-        <p className="text-sm text-gray-500 mt-1">
-          Toggle features for this restaurant. Dependencies are enforced automatically.
-        </p>
-      </div>
-
-      <div className="space-y-6">
-        {categoryOrder.map((cat) => {
-          const items = grouped[cat];
-          if (!items) return null;
-          const info = categoryInfo(cat);
-          return (
-            <div key={cat} className="bg-white rounded-xl border border-gray-200 overflow-hidden">
-              <div className="px-5 py-3 bg-gray-50 border-b border-gray-200">
-                <h3 className="text-sm font-semibold text-gray-700 flex items-center gap-2">
-                  <span>{info.icon}</span>
-                  {info.label}
-                </h3>
-              </div>
-              <div className="divide-y divide-gray-100">
-                {items.map((fm) => {
-                  const enabled = isFeatureEnabled(fm.key);
-                  const isSaving = saving === fm.key;
-                  const deps = fm.requires_all?.length
-                    ? fm.requires_all.map((d) => catalog.find((c) => c.key === d)?.label || d).join(', ')
-                    : null;
-                  return (
-                    <div key={fm.key} className="px-5 py-4 flex items-center justify-between">
-                      <div className="flex-1 min-w-0">
-                        <div className="flex items-center gap-2">
-                          <span className="text-sm font-medium text-gray-900">{fm.label}</span>
-                          {fm.always_on && (
-                            <span className="px-1.5 py-0.5 bg-gray-100 text-gray-500 text-[10px] font-semibold rounded">
-                              ALWAYS ON
-                            </span>
-                          )}
-                        </div>
-                        <p className="text-xs text-gray-500 mt-0.5">{fm.description}</p>
-                        {deps && (
-                          <p className="text-xs text-amber-600 mt-0.5">Requires: {deps}</p>
-                        )}
-                      </div>
-                      <div className="ml-4 flex-shrink-0">
-                        {fm.always_on ? (
-                          <div className="w-11 h-6 bg-brand-500 rounded-full relative opacity-60 cursor-not-allowed">
-                            <div className="absolute right-0.5 top-0.5 w-5 h-5 bg-white rounded-full shadow" />
-                          </div>
-                        ) : (
-                          <button
-                            onClick={() => handleToggle(fm.key, !enabled)}
-                            disabled={isSaving}
-                            className={`w-11 h-6 rounded-full relative transition-colors duration-200 ${
-                              enabled ? 'bg-brand-500' : 'bg-gray-300'
-                            } ${isSaving ? 'opacity-50' : ''}`}
-                          >
-                            <div
-                              className={`absolute top-0.5 w-5 h-5 bg-white rounded-full shadow transition-transform duration-200 ${
-                                enabled ? 'translate-x-[22px]' : 'translate-x-0.5'
-                              }`}
-                            />
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          );
-        })}
-      </div>
-      </>)}
+      ) : accessLoading || !catalog ? (
+        <p role="status" className="text-sm text-gray-600">Loading feature access…</p>
+      ) : (
+        <RestaurantFeatureAccess catalog={catalog} features={features} modular={modular} saving={saving} onToggle={handleToggle} />
+      )}
+      </div>)}
     </div>
   );
 }
