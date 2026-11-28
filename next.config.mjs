@@ -11,19 +11,26 @@ const apiOrigin = (() => {
 })();
 
 const isProduction = process.env.NODE_ENV === 'production';
+// The same immutable build serves the canonical development and production hosts.
+const apiOrigins = [...new Set([apiOrigin, 'https://api.foody-pos.co.il', 'https://dev-api.foody-pos.co.il'])];
 const contentSecurityPolicy = [
   "default-src 'self'",
   `script-src 'self' 'unsafe-inline'${isProduction ? '' : " 'unsafe-eval'"}`,
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' blob: data: https:",
   "font-src 'self' data:",
-  `connect-src 'self' ${apiOrigin} https://*.ingest.sentry.io`,
+  `connect-src 'self' ${apiOrigins.join(' ')} https://*.ingest.sentry.io`,
   "object-src 'none'",
   "base-uri 'self'",
   "form-action 'self'",
   "frame-ancestors 'none'",
   ...(isProduction ? ['upgrade-insecure-requests'] : []),
 ].join('; ');
+
+// Chrome's PDF viewer needs both permissions for our authenticated PDF blobs.
+// Keep object embedding disabled everywhere except the document workspace.
+const commercialDocumentSecurityPolicy = contentSecurityPolicy
+  .replace("object-src 'none'", 'object-src blob:') + "; frame-src 'self' blob:";
 
 const securityHeaders = [
   { key: 'Content-Security-Policy', value: contentSecurityPolicy },
@@ -34,9 +41,20 @@ const securityHeaders = [
 ];
 
 /** @type {import('next').NextConfig} */
+const loginRevision = process.env.VERCEL_GIT_COMMIT_SHA || '';
+const loginHeaders = loginRevision ? [{
+  source: '/login',
+  headers: [{ key: 'X-Foody-Login-Revision', value: loginRevision }],
+}] : [];
+
 const nextConfig = {
+  env: { NEXT_PUBLIC_FOODY_LOGIN_REVISION: loginRevision },
   async headers() {
-    return [{ source: '/(.*)', headers: securityHeaders }];
+    return [
+      { source: '/(.*)', headers: securityHeaders },
+      ...loginHeaders,
+      { source: '/dashboard/features', headers: [{ key: 'Content-Security-Policy', value: commercialDocumentSecurityPolicy }] },
+    ];
   },
 };
 
