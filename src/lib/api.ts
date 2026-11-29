@@ -1302,6 +1302,11 @@ export async function forgetHardware(restaurantId: number, deviceId: string) {
   await apiFetch<void>(`/api/v1/restaurants/${restaurantId}/devices/${encodeURIComponent(deviceId)}`, { method: 'DELETE' });
 }
 
+/** Removes a previously forgotten device from the restaurant's Backoffice inventory. */
+export async function removeForgottenHardware(restaurantId: number, deviceId: string) {
+  await apiFetch<void>(`/api/v1/admin/restaurants/${restaurantId}/devices/${encodeURIComponent(deviceId)}`, { method: 'DELETE' });
+}
+
 /** Saves declarations only; no bank command or reassignment occurs. */
 export async function updateTerminalFleet(deviceId: string, input: TerminalFleetDeclaration) {
   return apiFetch<TerminalFleetMetadata>(`/api/v1/admin/terminals/${encodeURIComponent(deviceId)}`, { method: 'PUT', body: JSON.stringify(input) });

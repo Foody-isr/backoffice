@@ -2,9 +2,9 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { listHardware, listTerminalFleet, type TerminalFleetEntry } from '@/lib/api';
-import { ChangeRequests, EditDeclaration, ForgetDevice, RegisterMini, fleetLifecycles } from './terminal-dialogs';
+import { ChangeRequests, EditDeclaration, RegisterMini, RemoveDeviceDialog, fleetLifecycles } from './terminal-dialogs';
 
-type Panel = { kind: 'register' } | { kind: 'declaration' | 'changes' | 'forget'; terminal: TerminalFleetEntry };
+type Panel = { kind: 'register' } | { kind: 'declaration' | 'changes' | 'remove'; terminal: TerminalFleetEntry };
 
 const pageSize = 100;
 const button = 'btn-secondary';
@@ -159,8 +159,10 @@ export default function TerminalFleetPage() {
                       type="button" onClick={() => setPanel({ kind: 'declaration', terminal: row })}>Terminal settings</button>}
                     {!allDevices && <button className="block w-full whitespace-nowrap rounded px-3 py-1 text-sm underline focus-visible:outline-blue-600" type="button"
                       onClick={() => setPanel({ kind: 'changes', terminal: row })}>{row.forgotten_at ? 'Change history' : 'Verifone maintenance'}</button>}
-                    {!row.forgotten_at && <button className="block w-full whitespace-nowrap rounded px-3 py-1 text-sm text-red-700 underline focus-visible:outline-blue-600"
-                      type="button" onClick={() => setPanel({ kind: 'forget', terminal: row })}>Forget device</button>}
+                    <button className="block w-full whitespace-nowrap rounded px-3 py-1 text-sm text-red-700 underline focus-visible:outline-blue-600"
+                      type="button" onClick={() => setPanel({ kind: 'remove', terminal: row })}>
+                      {row.forgotten_at ? 'Delete from inventory' : 'Forget device'}
+                    </button>
                   </td>
                 </tr>
               ))}
@@ -180,7 +182,7 @@ export default function TerminalFleetPage() {
       {panel?.kind === 'register' && <RegisterMini onSaved={completeEdit} onClose={() => setPanel(null)} />}
       {panel?.kind === 'declaration' && <EditDeclaration terminal={panel.terminal} onSaved={completeEdit} onClose={() => setPanel(null)} />}
       {panel?.kind === 'changes' && <ChangeRequests terminal={rows.find(row => row.device_id === panel.terminal.device_id) ?? panel.terminal} onChanged={() => void load()} onClose={() => setPanel(null)} />}
-      {panel?.kind === 'forget' && <ForgetDevice device={panel.terminal} onForgotten={completeEdit} onClose={() => setPanel(null)} />}
+      {panel?.kind === 'remove' && <RemoveDeviceDialog device={panel.terminal} onSaved={completeEdit} onClose={() => setPanel(null)} />}
     </section>
   );
 }
