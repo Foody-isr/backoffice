@@ -341,9 +341,12 @@ export async function updateUserEmail(userId: number, email: string) {
   });
 }
 
-export async function sendResetPassword(userId: number) {
-  return apiFetch<{ message: string }>(`/api/v1/admin/users/${userId}/send-reset-password`, {
+/** Sends a password setup link to the saved address after the mail service accepts it. */
+export async function sendResetPassword(userId: number, expectedEmail?: string) {
+  return apiFetch<{ message: string; delivery_status?: 'accepted' }>(`/api/v1/admin/users/${userId}/send-reset-password`, {
     method: 'POST',
+    body: expectedEmail ? JSON.stringify({ expected_email: expectedEmail }) : undefined,
+    signal: AbortSignal.timeout(60_000),
   });
 }
 
