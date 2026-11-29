@@ -3,7 +3,7 @@
 import { useEffect, useId, useRef, useState, type InputHTMLAttributes, type ReactNode } from 'react';
 import {
   authorizeTerminalFleetCST, cancelTerminalFleetChange, forgetHardware, listRestaurants, listTerminalFleet, listTerminalFleetChanges,
-  prepareTerminalFleetChange, registerFleetMini, reviewTerminalFleetCST, stageTerminalFleetVHQ, updateTerminalFleet,
+  prepareTerminalFleetChange, registerFleetMini, removeForgottenHardware, reviewTerminalFleetCST, stageTerminalFleetVHQ, updateTerminalFleet,
   type Restaurant, type TerminalFleetChange, type TerminalFleetChangeInput, type TerminalFleetDeclaration,
   type TerminalFleetEntry, type TerminalFleetParameters,
 } from '@/lib/api';
@@ -67,37 +67,40 @@ function ErrorText({ message }: { message: string }) {
   return message ? <p className="rounded-md bg-red-50 p-3 text-sm text-red-800" role="alert">{message}</p> : null;
 }
 
-/** Confirms removal of one physical device and its assignments. */
-export function ForgetDevice({ device, onForgotten, onClose }: {
-  device: TerminalFleetEntry; onForgotten: () => void; onClose: () => void;
+/** Confirms disconnection of an active device or removal of a forgotten inventory entry. */
+export function RemoveDeviceDialog({ device, onSaved, onClose }: {
+  device: TerminalFleetEntry; onSaved: () => void; onClose: () => void;
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const forgotten = Boolean(device.forgotten_at);
+  const title = forgotten ? 'Delete from inventory' : 'Forget device';
 
-  async function forget() {
+  async function remove() {
     if (busy) return;
     setBusy(true);
     setError('');
     try {
-      await forgetHardware(device.restaurant_id, device.device_id);
-      onForgotten();
+      const action = forgotten ? removeForgottenHardware : forgetHardware;
+      await action(device.restaurant_id, device.device_id);
+      onSaved();
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Could not forget the device.');
+      setError(cause instanceof Error ? cause.message : 'Could not remove the device.');
     } finally {
       setBusy(false);
     }
   }
 
-  return <Dialog title="Forget device" busy={busy} onClose={onClose}>
+  return <Dialog title={title} busy={busy} onClose={onClose}>
     <p className="text-sm text-gray-700">
       Remove <strong>{device.name || device.model || 'this device'}</strong> from <strong>{device.restaurant_name || `restaurant #${device.restaurant_id}`}</strong>?
-      Its Foody connections, assignments and access will be removed.
+      {' '}{forgotten ? 'It will disappear from the forgotten devices list. Past transactions and closings keep their device reference.' : 'Its Foody connections, assignments and access will be removed.'}
     </p>
     <ErrorText message={error} />
     <div className="flex flex-wrap justify-end gap-2">
       <button className={action} type="button" disabled={busy} onClick={onClose}>Cancel</button>
-      <button className="rounded-full bg-red-700 px-5 py-2 text-sm font-medium text-white hover:bg-red-800 focus-visible:outline-blue-600 disabled:opacity-40" type="button" disabled={busy} onClick={() => void forget()}>
-        {busy ? 'Removing…' : 'Forget device'}
+      <button className="rounded-full bg-red-700 px-5 py-2 text-sm font-medium text-white hover:bg-red-800 focus-visible:outline-blue-600 disabled:opacity-40" type="button" disabled={busy} onClick={() => void remove()}>
+        {busy ? 'Removing…' : title}
       </button>
     </div>
   </Dialog>;

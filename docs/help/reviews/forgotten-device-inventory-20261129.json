@@ -1,0 +1,15 @@
+{
+  "reviewedAt": "2026-11-29",
+  "files": [
+    {
+      "path": "src/lib/api.ts",
+      "baseSha256": "94cba6e1664acd30606804cd4e970ca2194cb6c8d0e5b2bc182a391ea87be035",
+      "sha256": "311f23058df78bf8ec068f1a8fa9734f3534eb3b93a91dcd89c0479a26c9b29c",
+      "features": [
+        "backoffice-entitlements"
+      ],
+      "disposition": "no-user-impact",
+      "reason": "The new method removes a forgotten hardware entry through the Backoffice API. Assigning restaurant modules and subscription entitlements uses the existing endpoints and forms."
+    }
+  ]
+}
