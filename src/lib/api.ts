@@ -1605,3 +1605,30 @@ export interface ConnectionJournalEntry {
 export function getConnectionJournal(from: string, to: string): Promise<{ entries: ConnectionJournalEntry[] }> {
   return apiFetch(`/api/v1/admin/auth/connection-journal?${new URLSearchParams({ from, to })}`);
 }
+
+/** Masked account configuration for AI usage. */
+export interface AIProviderStatus {
+  provider: '' | 'openai' | 'anthropic';
+  demo_enabled: boolean;
+  openai_configured: boolean;
+  anthropic_configured: boolean;
+  source: 'foody' | 'restaurant' | 'none';
+  effective_provider: '' | 'openai' | 'anthropic';
+  server_openai?: boolean;
+  server_anthropic?: boolean;
+}
+function aiProviderPath(id?: number) {
+  return id === undefined ? '/api/v1/admin/ai-provider' : `/api/v1/admin/restaurants/${id}/ai-provider`;
+}
+
+/** Load the selected platform or restaurant AI account without returning secret values. */
+export function getAIProvider(id?: number, signal?: AbortSignal) {
+  return apiFetch<AIProviderStatus>(aiProviderPath(id), { signal, cache: 'no-store' });
+}
+
+/** Update a billing source, rotate credentials or authorize a tenant demo. */
+export function saveAIProvider(id: number | undefined, input: {
+  provider?: AIProviderStatus['provider']; demo_enabled?: boolean; openai_key?: string; anthropic_key?: string; import_server_keys?: boolean;
+}) {
+  return apiFetch<AIProviderStatus>(aiProviderPath(id), { method: 'PUT', body: JSON.stringify(input) });
+}
