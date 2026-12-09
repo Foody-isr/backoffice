@@ -61,8 +61,8 @@ export default function AIProviderSettings({ restaurantId }: { restaurantId?: nu
     finally { setBusy(false); }
   }
   return <form onSubmit={submit} className="max-w-3xl space-y-6 rounded-2xl border border-gray-200 bg-white p-5 sm:p-7">
-    <div><h2 className="text-xl font-semibold">{global ? 'Foody demo account' : 'Restaurant AI account'}</h2>
-      <p className="mt-1 text-sm text-gray-600">{global ? 'Choose who powers the ordering assistant for Foody-funded demos.' : 'A restaurant key pays for its own requests. You can authorize a Foody-funded demo for a restaurant without a key.'}</p></div>
+    <div><h2 className="text-xl font-semibold">{global ? 'Foody AI account' : 'Restaurant AI account'}</h2>
+      <p className="mt-1 text-sm text-gray-600">{global ? 'Choose the provider for Foody’s help assistant and approved restaurant demos. Image generation and audio transcription use the OpenAI key on the same paying account.' : 'This account pays for assistants, menu and stock imports, and Recipe Lab. Images and audio require this account’s OpenAI key. A restaurant without keys can use an approved demo.'}</p></div>
     <p role="status" className="rounded-lg bg-gray-50 px-3 py-2 text-sm font-semibold">
       {saved.source === 'none' ? 'No active billing account' : (saved.source === 'foody' ? 'Billed to Foody' : 'Billed to the restaurant') + ' · ' + (saved.effective_provider === 'openai' ? 'OpenAI' : 'Claude (Anthropic)')}
     </p>

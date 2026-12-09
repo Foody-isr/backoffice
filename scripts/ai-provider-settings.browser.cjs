@@ -26,8 +26,8 @@ async function run() {
         edits.push(patch);
         const provider = patch.provider ?? profile.provider;
         const enabled = patch.demo_enabled ?? profile.demo_enabled;
-        profile = { ...profile, provider, demo_enabled: enabled, source: enabled ? 'foody' : 'none',
-          effective_provider: enabled ? provider : '', openai_configured: true, anthropic_configured: true };
+        profile = { ...profile, provider, demo_enabled: enabled, source: 'foody',
+          effective_provider: provider, openai_configured: true, anthropic_configured: true };
       }
       return route.fulfill({ json: profile });
     });
@@ -55,7 +55,8 @@ async function run() {
     assert.deepEqual(edits[1], { provider: 'anthropic' });
     await demos.uncheck();
     await save.click();
-    await page.getByText('No active billing account').waitFor();
+    await page.getByText('AI account settings saved.').waitFor();
+    assert.equal(await demos.isChecked(), false);
     assert.deepEqual(edits[2], { demo_enabled: false });
     console.log('Verified server-side import, billing status, masked fields, provider switching and demo shutdown.');
   } finally {
