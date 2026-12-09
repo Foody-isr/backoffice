@@ -208,7 +208,7 @@ export default function IngredientIconsPage() {
           </div>
           <div className="md:col-span-4 flex items-center justify-between">
             <p className="text-xs text-gray-400">
-              ~$0.04 per icon (gpt-image-1, high quality, transparent background)
+              Foody’s OpenAI account pays for each generated icon at the provider’s current rate.
             </p>
             <button
               type="submit"
