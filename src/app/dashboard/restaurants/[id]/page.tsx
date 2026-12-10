@@ -3,6 +3,7 @@
 import { useEffect, useState, useCallback, useRef } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
+import AIProviderSettings from '@/components/AIProviderSettings';
 import CopyRestaurantToDev from '@/components/CopyRestaurantToDev';
 import OwnerEmailActions from '@/components/OwnerEmailActions';
 import FoodyPrivateOffer from '@/components/FoodyPrivateOffer';
@@ -39,11 +40,12 @@ import {
 import { planColor, capitalize, formatDate } from '@/lib/utils';
 import { ArrowLeftIcon } from '@heroicons/react/24/outline';
 
-type Tab = 'features' | 'billing' | 'payment' | 'domain' | 'spoke';
+type Tab = 'features' | 'billing' | 'payment' | 'domain' | 'spoke' | 'ai';
 
 const TABS: { id: Tab; label: string }[] = [
   { id: 'billing', label: 'Billing & modules' },
   { id: 'features', label: 'Features & access' },
+  { id: 'ai', label: 'AI account' },
   { id: 'payment', label: 'Payment' },
   { id: 'domain', label: 'Domain' },
   { id: 'spoke', label: 'Spoke' },
@@ -492,6 +494,7 @@ function RestaurantDetail({ id }: { id: number }) {
         ))}
       </nav>
 
+      {tab === 'ai' && <AIProviderSettings key={id} restaurantId={id} />}
       {tab === 'billing' && (
         <div className="space-y-6">
           {!modular && (subLoading ? (

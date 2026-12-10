@@ -13,6 +13,7 @@ const money = (minor: number) => new Intl.NumberFormat('en-IL', { style: 'curren
 const formatDate = (date: string) => new Intl.DateTimeFormat('en-IL', { dateStyle: 'medium', timeZone: 'Asia/Jerusalem' }).format(new Date(date));
 const statusLabels: Record<string, string> = { creating: 'Preparing checkout', pending: 'Awaiting verification', review: 'Needs review', paid: 'Confirmed', failed: 'Failed or expired' };
 const metricLabels: Record<string, string> = {
+  openai_stock_input_tokens: 'OpenAI stock import input tokens', openai_stock_output_tokens: 'OpenAI stock import output tokens',
   openai_whisper_requests: 'OpenAI stock transcriptions', anthropic_stock_input_tokens: 'Claude stock import input tokens',
   anthropic_stock_output_tokens: 'Claude stock import output tokens', twilio_verify_sms_requests: 'Twilio Verify SMS requests',
   anthropic_assistant_input_tokens: 'Claude assistant input tokens', anthropic_assistant_output_tokens: 'Claude assistant output tokens',

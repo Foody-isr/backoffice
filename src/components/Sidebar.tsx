@@ -52,6 +52,7 @@ const sections = [
     label: 'Platform',
     links: [
       { href: '/dashboard/operations', label: 'Operations', icon: SignalIcon },
+      { href: '/dashboard/ai-providers', label: 'AI providers', icon: SparklesIcon },
       { href: '/dashboard/security', label: 'Account security', icon: SignalIcon },
       { href: '/dashboard/servers', label: 'Servers', icon: ServerStackIcon },
       { href: '/dashboard/clone', label: 'Clone data', icon: CircleStackIcon },

@@ -1,0 +1,34 @@
+{
+  "files": [
+    {
+      "path": "src/app/dashboard/restaurants/[id]/page.tsx",
+      "sha256": "344ddead1814f317203f9b550f3f0e4870f62815795b87505601a2f21dfec14c",
+      "disposition": "no-user-impact",
+      "reason": "The change selects the AI billing account for the documented feature. The other workflows matched by this shared source retain their controls, permissions and user actions.",
+      "baseSha256": "71d2e7840d6ed7912ca1f211dfbc7b6967ee99abd630d5d64249a6dafa805fad",
+      "features": [
+        "backoffice-entitlements"
+      ]
+    },
+    {
+      "path": "src/components/Sidebar.tsx",
+      "sha256": "a793b46eb29654bd8a07dd304617dfde669a85eeb69a3c77f8394c2ad6ad18c5",
+      "disposition": "no-user-impact",
+      "reason": "The change selects the AI billing account for the documented feature. The other workflows matched by this shared source retain their controls, permissions and user actions.",
+      "baseSha256": "3d208937156f52039af1ea7654fd4f47ebce7af4d393712f7b563fd610475bff",
+      "features": [
+        "backoffice-entitlements"
+      ]
+    },
+    {
+      "path": "src/lib/api.ts",
+      "sha256": "959029e3aae62231860d16fa72028dcddbf0b201ccd6a0cbb6302b9421d0d11a",
+      "disposition": "no-user-impact",
+      "reason": "The change selects the AI billing account for the documented feature. The other workflows matched by this shared source retain their controls, permissions and user actions.",
+      "baseSha256": "311f23058df78bf8ec068f1a8fa9734f3534eb3b93a91dcd89c0479a26c9b29c",
+      "features": [
+        "backoffice-entitlements"
+      ]
+    }
+  ]
+}

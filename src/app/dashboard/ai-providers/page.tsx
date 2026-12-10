@@ -1,0 +1,11 @@
+import Link from 'next/link';
+import AIProviderSettings from '@/components/AIProviderSettings';
+
+/** Configure the platform account used for restaurant ordering demos. */
+export default function AIProvidersPage() {
+  return <div className="space-y-5">
+    <div><h1 className="text-2xl font-bold text-gray-900">AI providers</h1>
+      <p className="mt-2 text-sm text-gray-600">Manage each restaurant’s demo access and personal keys under <Link href="/dashboard/restaurants" className="font-medium text-brand-700 underline">Restaurants</Link> → AI account.</p></div>
+    <AIProviderSettings />
+  </div>;
+}
