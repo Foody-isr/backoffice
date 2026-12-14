@@ -457,3 +457,21 @@ day. Add selected gifts as Included lines and record the scope in quote terms;
 there is no automatic gift insertion. Kitchen assistance remains quoted.
 The internal FR/HE/EN guides describe this flow. Checkouts and renewals stay
 sandbox-only. No existing contract, saved invitation or private offer is migrated.
+
+## Platform email templates
+
+After API migration 386, superadmins can open Platform → Foody emails.
+The workspace starts with Foody plan subscriptions. It covers billing, onboarding,
+commercial enquiries and shared Foody account security. The API supplies security
+actions and codes. Only Foody-owned events and reusable designs belong here.
+The newsletter editor has no campaign delivery trigger.
+
+Update `src/components/email-editor` from the Admin repository with
+`node scripts/sync-email-editor.mjs ../foodybackoffice` in foodyadmin.
+Run it again with `--check` to verify the copy before building both portals.
+
+Use Triggers to open a specific email and see its language and active design.
+A new publication applies to one event and language. The API returns the
+available variables with examples. Select text or put the cursor in the subject,
+preheader, block text or secure action label, then choose a variable. Configure
+fallback text for optional data. The API supplies the secure link destination.

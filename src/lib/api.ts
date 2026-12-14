@@ -1632,3 +1632,10 @@ export function saveAIProvider(id: number | undefined, input: {
 }) {
   return apiFetch<AIProviderStatus>(aiProviderPath(id), { method: 'PUT', body: JSON.stringify(input) });
 }
+
+/** Send platform email requests through the authenticated superadmin client. */
+export function platformEmailAPI<T>(path: string, method = 'GET', body?: unknown): Promise<T> {
+  return apiFetch<T>(`/api/v1/admin/emails${path}`, {
+    method, cache: 'no-store', body: body === undefined ? undefined : JSON.stringify(body),
+  });
+}

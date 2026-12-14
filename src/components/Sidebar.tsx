@@ -12,6 +12,7 @@ import {
   CreditCardIcon,
   CubeIcon,
   DevicePhoneMobileIcon,
+  EnvelopeIcon,
   HomeIcon,
   ReceiptPercentIcon,
   ServerStackIcon,
@@ -51,6 +52,7 @@ const sections = [
   {
     label: 'Platform',
     links: [
+      { href: '/dashboard/emails', label: 'Foody emails', icon: EnvelopeIcon },
       { href: '/dashboard/operations', label: 'Operations', icon: SignalIcon },
       { href: '/dashboard/ai-providers', label: 'AI providers', icon: SparklesIcon },
       { href: '/dashboard/security', label: 'Account security', icon: SignalIcon },
