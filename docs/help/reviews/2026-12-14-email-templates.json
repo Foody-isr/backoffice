@@ -1,0 +1,28 @@
+{
+  "files": [
+    {
+      "path": "src/components/Sidebar.tsx",
+      "baseSha256": "a793b46eb29654bd8a07dd304617dfde669a85eeb69a3c77f8394c2ad6ad18c5",
+      "sha256": "bfebb76e10e257851a52ed44b514661c2317bf2658e78aab2f680246e24f0180",
+      "disposition": "no-user-impact",
+      "features": [
+        "backoffice-access",
+        "backoffice-entitlements",
+        "platform-api"
+      ],
+      "reason": "The additional superadmin email link is documented separately. All other links, sign-in requirements, subscription controls and operator permissions are unchanged."
+    },
+    {
+      "path": "src/lib/api.ts",
+      "baseSha256": "959029e3aae62231860d16fa72028dcddbf0b201ccd6a0cbb6302b9421d0d11a",
+      "sha256": "b17033902a2d26fdd7bf40ffcbb5f08cf2939b42f2669d17763d5d49bc4a91db",
+      "disposition": "no-user-impact",
+      "features": [
+        "backoffice-entitlements",
+        "platform-api",
+        "shared-runtime"
+      ],
+      "reason": "Only the scoped platform email client is added. It reuses the current session and response handling. Existing routes, session recovery and feature controls are unchanged."
+    }
+  ]
+}
