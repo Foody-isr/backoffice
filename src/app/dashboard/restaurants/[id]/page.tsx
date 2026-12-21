@@ -3,6 +3,7 @@
 import { useEffect, useState, useCallback, useRef } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
+import AIUsage from '@/components/AIUsage';
 import AIProviderSettings from '@/components/AIProviderSettings';
 import CopyRestaurantToDev from '@/components/CopyRestaurantToDev';
 import OwnerEmailActions from '@/components/OwnerEmailActions';
@@ -494,7 +495,7 @@ function RestaurantDetail({ id }: { id: number }) {
         ))}
       </nav>
 
-      {tab === 'ai' && <AIProviderSettings key={id} restaurantId={id} />}
+      {tab === 'ai' && <div className="space-y-5" key={id}><AIUsage restaurantId={id} /><AIProviderSettings restaurantId={id} /></div>}
       {tab === 'billing' && (
         <div className="space-y-6">
           {!modular && (subLoading ? (

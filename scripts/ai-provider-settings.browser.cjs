@@ -20,6 +20,18 @@ async function run() {
       const url = new URL(req.url());
       if (!url.pathname.startsWith('/api/v1/')) return url.origin === origin ? route.continue() : route.abort();
       if (url.pathname === '/api/v1/auth/refresh') return route.fulfill({ json: { token: 'fp1s.ZGVtbw.test.00' } });
+      if (url.pathname === '/api/v1/admin/ai-usage') {
+        assert.equal(req.method(), 'GET');
+        const month = url.searchParams.get('month');
+        const base = { month, provider: 'openai', model: 'gpt-4.1-mini', input_tokens: 800, output_tokens: 100, calls: 2,
+          unpriced_calls: 0, rate_version: '2026-12-21', cost_nano_usd: 480000, payer: 'foody' };
+        return route.fulfill({ json: { month, currency: 'USD', rows: month === '2025-01' ? [] : [
+          { ...base, restaurant_id: 7, restaurant_name: 'Demo Cafe', feature: 'guest_order' },
+          { ...base, restaurant_id: 7, restaurant_name: 'Demo Cafe', feature: 'assistant', payer: 'restaurant' },
+          { ...base, restaurant_id: 9, restaurant_name: 'Demo Deli', feature: 'assistant', unpriced_calls: 2, cost_nano_usd: 0 },
+          { ...base, restaurant_id: 0, feature: 'support' },
+        ] } });
+      }
       if (url.pathname !== '/api/v1/admin/ai-provider') return route.fulfill({ json: {} });
       if (req.method() === 'PUT') {
         const patch = req.postDataJSON();
@@ -32,6 +44,20 @@ async function run() {
       return route.fulfill({ json: profile });
     });
     await page.goto(origin + '/dashboard/ai-providers');
+    const usage = page.getByRole('region', { name: 'AI usage' });
+    await usage.getByText('Demo Cafe · #7').click();
+    await usage.getByText('Guest ordering assistant').waitFor();
+    await usage.getByText('Foody platform').waitFor();
+    await usage.getByText('$0.00096', { exact: true }).first().waitFor();
+    await usage.getByLabel('Find a restaurant').fill('deli');
+    assert.equal(await usage.locator('summary').count(), 1);
+    await usage.getByText('Demo Deli · #9').click();
+    await usage.getByText('—', { exact: true }).first().waitFor();
+    await page.setViewportSize({ width: 390, height: 844 });
+    assert.ok(await usage.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+    await usage.locator('input[type=month]').fill('2025-01');
+    await usage.getByText('No provider calls recorded this month.').waitFor();
+    await page.setViewportSize({ width: 1280, height: 800 });
     const save = page.getByRole('button', { name: 'Save AI account' });
     const provider = page.getByLabel('Active provider');
     const demos = page.getByLabel('Allow Foody to fund approved restaurant demos');

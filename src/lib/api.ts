@@ -1639,3 +1639,46 @@ export function platformEmailAPI<T>(path: string, method = 'GET', body?: unknown
     method, cache: 'no-store', body: body === undefined ? undefined : JSON.stringify(body),
   });
 }
+
+/** One monthly provider aggregate. Input tokens include cached reads and writes. */
+export interface AIUsageRow {
+  restaurant_id: number
+  restaurant_name?: string
+  month: string
+  feature: string
+  provider: string
+  payer: 'foody' | 'restaurant'
+  model: string
+  rate_version: string
+  calls: number
+  failed_calls: number
+  unpriced_calls: number
+  input_tokens: number
+  cached_tokens: number
+  cache_write_tokens: number
+  output_tokens: number
+  image_input_tokens: number
+  images: number
+  audio_millis: number
+  searches: number
+  characters: number
+  pages: number
+  cost_nano_usd: number
+}
+
+interface AIUsageReport {
+  month: string
+  currency: 'USD'
+  rows: AIUsageRow[]
+}
+
+/** Read the global or single-restaurant usage report for a UTC month. */
+export async function getAIUsage(month: string, signal: AbortSignal, id?: number) {
+  const path = id === undefined ? '/api/v1/admin/ai-usage' : `/api/v1/admin/restaurants/${id}/ai-usage`
+  const report = await apiFetch<AIUsageReport>(`${path}?month=${encodeURIComponent(month)}`, { signal, cache: 'no-store' })
+  if (report.month !== month || report.currency !== 'USD' || !Array.isArray(report.rows) ||
+      report.rows.some(row => (id !== undefined && row.restaurant_id !== id) || row.month !== month)) {
+    throw new Error('Unexpected AI usage scope')
+  }
+  return report.rows
+}
