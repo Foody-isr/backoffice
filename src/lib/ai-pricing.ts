@@ -22,11 +22,14 @@ export const features: Record<string, string> = {
   support: 'Public help',
   icons: 'Icon library',
 }
-/** Tariff units correspond to counters returned by the API. */
-export const unitLabels: Record<string, string> = {
-  call: 'Successful call', tokens: '1,000 AI tokens', minute: 'Audio minute', page: 'OCR page',
-  image: 'Image', characters: '1,000 characters', search: 'Web search',
-}
+/** Retain fractional credits even for small cached calls. */
+export const tokens = new Intl.NumberFormat('en-IL', { maximumFractionDigits: 8 })
 
 /** Display commercial estimates in ILS before VAT. */
 export const ils = new Intl.NumberFormat('en-IL', { style: 'currency', currency: 'ILS' })
+
+/** Indicative gross margin per extra token, excluding the subscription. */
+export function extraMargin(priceMinor: number, costILS: number) {
+  if (!(priceMinor > 0) || !Number.isFinite(costILS)) return '—'
+  return ((1 - costILS * 100 / priceMinor) * 100).toFixed(1) + '%'
+}

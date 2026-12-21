@@ -1,0 +1,16 @@
+{
+  "files": [
+    {
+      "path": "src/lib/api.ts",
+      "baseSha256": "59afaa82a4a89ca0adcb60a91a7265b29a50327ed032d30889b1a6feb4582a58",
+      "sha256": "6261b18f1b82d7aeadea05bf92619b772759eecfc52d16108aff2f0c797720ac",
+      "disposition": "no-user-impact",
+      "features": [
+        "backoffice-entitlements",
+        "platform-api",
+        "platform-email-templates"
+      ],
+      "reason": "The AI pricing editor sends the exchange rate and gross margins for plans and features. Only the AI report reads the corresponding simulation. Subscription entitlements, platform configuration and email template requests use the same endpoints and payloads as before."
+    }
+  ]
+}

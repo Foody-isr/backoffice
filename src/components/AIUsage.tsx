@@ -3,10 +3,11 @@
 import { useEffect, useState } from 'react'
 import { getAIUsage, type AIUsageRow, type AIUsageReport } from '@/lib/api'
 
-import { features, unitLabels, ils } from '@/lib/ai-pricing'
+import { extraMargin, features, tokens, ils } from '@/lib/ai-pricing'
 
 const providers: Record<string, string> = { openai: 'OpenAI', anthropic: 'Anthropic', google: 'Google', aws: 'AWS' }
 const number = new Intl.NumberFormat('en-US')
+const unitCost = new Intl.NumberFormat('en-IL', { style: 'currency', currency: 'ILS', maximumFractionDigits: 9 })
 const usd = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 7 })
 
 function sum(rows: AIUsageRow[], field: 'calls' | 'unpriced_calls' | 'cost_nano_usd' | 'input_tokens' | 'output_tokens') {
@@ -38,6 +39,7 @@ function Breakdown({ rows }: { rows: AIUsageRow[] }) {
       </div>
       <div className="text-right">
         <div className="font-semibold">{amount([row])}</div>
+        {row.foody_tokens != null && <div className="text-xs">{tokens.format(row.foody_tokens)} Foody tokens</div>}
         <div className="text-xs text-[var(--fg-muted)]">{number.format(row.calls)} {row.calls === 1 ? 'call' : 'calls'}</div>
       </div>
       <div className="col-span-2 text-xs text-[var(--fg-muted)]">{units(row)} · Rates {row.rate_version}</div>
@@ -91,6 +93,11 @@ export default function AIUsage({ restaurantId }: { restaurantId?: number }) {
   const report = data?.request === request ? data.report : undefined
   const rows = report && report.rows
   const simulation = report?.simulation
+  const foody = rows?.filter(row => row.payer === 'foody') ?? []
+  const fx = simulation ? simulation.usd_ils_x10000 / 10000 : NaN
+  const providerCost = fx > 0 && fx <= 100 && foody.length && !sum(foody, 'unpriced_calls')
+    ? sum(foody, 'cost_nano_usd') * fx / 1e9 : NaN
+  const average = simulation?.used ? providerCost / simulation.used : NaN
   useEffect(() => {
     const controller = new AbortController()
     getAIUsage(month, controller.signal, restaurantId).then(result => {
@@ -119,13 +126,30 @@ export default function AIUsage({ restaurantId }: { restaurantId?: number }) {
       <p className="mt-1 text-xs text-[var(--fg-muted)]">Current plan and rates · revision {simulation.revision}. Only usage on Foody’s account counts. No charge.</p>
       <dl className="mt-3 grid grid-cols-2 gap-3 md:grid-cols-4">
         {[
-          ['Included', number.format(simulation.included)], ['Used', number.format(simulation.used)],
-          ['Remaining', number.format(simulation.remaining)], ['Overage before VAT', ils.format(simulation.overage_minor / 100)],
+          ['Included', tokens.format(simulation.included)], ['Used', tokens.format(simulation.used)],
+          ['Remaining', tokens.format(simulation.remaining)], ['Overage before VAT', ils.format(simulation.overage_minor / 100)],
         ].map(([label, amount]) => <div key={label}><dt className="text-xs">{label}</dt><dd className="font-semibold">{amount}</dd></div>)}
       </dl>
+      <p className="mt-3 text-xs">Extra tokens · {tokens.format(simulation.overage_tokens)} × {ils.format(simulation.extra_token_minor / 100)} = {ils.format(simulation.overage_minor / 100)} before VAT</p>
+      {foody.length > 0 && <div className="my-3 space-y-2 border-t border-[var(--line)] pt-3 text-xs">
+        <p className="font-medium">Saved conversion rate · {tokens.format(fx)} ₪ per USD</p>
+        {Number.isFinite(providerCost) ? <>
+          <dl className="grid grid-cols-2 gap-3 md:grid-cols-4">
+            {[
+              ['Foody API cost', unitCost.format(providerCost)],
+              ['Average cost / token', Number.isFinite(average) ? unitCost.format(average) : '—'],
+              ['Estimated extra margin', extraMargin(simulation.extra_token_minor, average)],
+              ['Overage less API cost', ils.format(simulation.overage_minor / 100 - providerCost)],
+            ].map(([label, amount]) => <div key={label}><dt>{label}</dt><dd className="break-words font-semibold">{amount}</dd></div>)}
+          </dl>
+          <p className="text-[var(--fg-muted)]">Estimated margin per extra token uses this month’s average cost. The balance excludes subscription revenue.</p>
+        </> : <p>Margin unavailable because some calls have no known cost. Token totals exclude those calls.</p>}
+      </div>}
       {Object.entries(simulation.lines).map(([name, line]) => <div key={name} className="mt-2 flex flex-wrap justify-between gap-2 border-t border-[var(--line)] pt-2 text-xs">
-        <span>{features[name] ?? name} · {number.format(line.quantity / line.divisor)} × {ils.format(line.price_minor / 100)} / {unitLabels[line.unit]}</span>
-        <span>{number.format(line.credits)} Foody tokens</span>
+        <span>{features[name] ?? name} · {number.format(line.calls)} calls · {line.calls === line.unpriced_calls ? '—' : unitCost.format(line.cost_nano_usd * fx / 1e9)}
+          {line.margin_bps != null && <> · {tokens.format(line.margin_bps / 100)}% margin</>}
+        </span>
+        <span>{line.free ? 'Exempt' : line.calls === line.unpriced_calls ? '—' : tokens.format(line.credits) + ' Foody tokens'}</span>
       </div>)}
     </div>}
     {rows === undefined ? <p role="status" className="mt-4">Loading usage…</p>
@@ -137,7 +161,7 @@ export default function AIUsage({ restaurantId }: { restaurantId?: number }) {
             ['Foody account', amount(rows.filter(row => row.payer === 'foody'))],
             [restaurantId ? 'Restaurant account' : 'Restaurant accounts', amount(rows.filter(row => row.payer === 'restaurant'))],
             ['Provider calls', number.format(sum(rows, 'calls'))],
-            ['Total tokens', number.format(sum(rows, 'input_tokens') + sum(rows, 'output_tokens'))],
+            ['Provider tokens', number.format(sum(rows, 'input_tokens') + sum(rows, 'output_tokens'))],
           ].map(([label, value]) => <div key={label}>
             <dt className="text-xs text-[var(--fg-muted)]">{label}</dt>
             <dd className="mt-1 break-words text-xl font-semibold">{value}</dd>
