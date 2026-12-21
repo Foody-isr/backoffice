@@ -1664,17 +1664,29 @@ export interface AIUsageRow {
   characters: number
   pages: number
   cost_nano_usd: number
+  foody_tokens?: number
 }
 
-/** Simulation only. A Foody token is one agora of pre-tax value. */
+/** Only excess Foody tokens have a price, expressed in agorot before VAT. */
 export interface AISimulation {
   restaurant_id: number
   revision: number
   included: number
   used: number
   remaining: number
+  overage_tokens: number
+  extra_token_minor: number
   overage_minor: number
-  lines: Record<string, { unit: string, price_minor: number, quantity: number, divisor: number, credits: number }>
+  unpriced_calls: number
+  usd_ils_x10000: number
+  lines: Record<string, {
+    calls: number
+    unpriced_calls: number
+    cost_nano_usd: number
+    credits: number
+    free: boolean
+    margin_bps?: number
+  }>
 }
 
 /** Measured provider usage with an optional estimate for the current UTC month. */
@@ -1695,20 +1707,32 @@ export async function getAIUsage(month: string, signal: AbortSignal, id?: number
       report.rows.some(row => (id !== undefined && row.restaurant_id !== id) || row.month !== month)) {
     throw new Error('Unexpected AI usage scope')
   }
+  if (report.simulation && !Number.isFinite(report.simulation.unpriced_calls)) {
+    return { ...report, simulation: undefined, simulation_unavailable: true }
+  }
   return report
 }
 
-/** Editable commercial simulation, with prices expressed in agorot. */
-export interface AIPricingUpdate {
-  revision: number
-  show_in_admin: boolean
-  rates: Record<string, { unit: string, price_minor: number }>
+/** Cost-based simulation with gross margins in basis points. */
+export interface AIPricingGrid {
+  usd_ils_x10000: number
+  margins_bps: Record<string, number>
+  rates: Record<string, { mode: 'plan' | 'custom' | 'free', margin_bps: number }>
   included: Record<string, number>
+  overage_rates_minor: Record<string, number>
 }
 
-/** Available units and plan names are resolved from the server catalogue. */
+/** Versioned simulation saved by a superadmin. */
+export interface AIPricingUpdate extends AIPricingGrid {
+  revision: number
+  show_in_admin: boolean
+}
+
+/** Plan names, the free reference price and model rates come from the API. */
 export interface AIPricing extends AIPricingUpdate {
-  units: Record<string, string[]>
+  suggested: AIPricingGrid
+  free_token_minor: number
+  openai_text: { model: string, input_nano_usd: number, cached_nano_usd: number, output_nano_usd: number }
   plans: { key: string, name: string }[]
 }
 
