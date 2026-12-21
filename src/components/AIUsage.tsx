@@ -1,31 +1,10 @@
 'use client'
 
 import { useEffect, useState } from 'react'
-import { getAIUsage, type AIUsageRow } from '@/lib/api'
+import { getAIUsage, type AIUsageRow, type AIUsageReport } from '@/lib/api'
 
-const features: Record<string, string> = {
-  assistant: 'Foody AI',
-  dashboard: 'Dashboard creation',
-  assistant_guide: 'Guides in Foody AI',
-  web_search: 'Web search',
-  guest_order: 'Guest ordering assistant',
-  guest_preview: 'Ordering assistant preview',
-  menu_import: 'Menu import',
-  menu_image: 'Menu image generation',
-  menu_image_edit: 'Menu image editing',
-  stock_delivery: 'Delivery note import',
-  stock_ocr: 'Document text recognition',
-  stock_voice: 'Voice delivery import',
-  stock_hints: 'Delivery format analysis',
-  stock_chat: 'Delivery note corrections',
-  recipe_import: 'Recipe import',
-  lab_image: 'Recipe images',
-  lab_recipe: 'Recipe generation',
-  lab_refine: 'Recipe refinement',
-  translation: 'Automatic translation',
-  support: 'Public help',
-  icons: 'Icon library',
-}
+import { features, unitLabels, ils } from '@/lib/ai-pricing'
+
 const providers: Record<string, string> = { openai: 'OpenAI', anthropic: 'Anthropic', google: 'Google', aws: 'AWS' }
 const number = new Intl.NumberFormat('en-US')
 const usd = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 7 })
@@ -107,15 +86,17 @@ export default function AIUsage({ restaurantId }: { restaurantId?: number }) {
   const current = new Date().toISOString().slice(0, 7)
   const [month, setMonth] = useState(current)
   const [attempt, setAttempt] = useState(0)
-  const [data, setData] = useState<{ request: string, rows: AIUsageRow[] | null }>()
+  const [data, setData] = useState<{ request: string, report: AIUsageReport | null }>()
   const request = [restaurantId, month, attempt].join('/')
-  const rows = data?.request === request ? data.rows : undefined
+  const report = data?.request === request ? data.report : undefined
+  const rows = report && report.rows
+  const simulation = report?.simulation
   useEffect(() => {
     const controller = new AbortController()
     getAIUsage(month, controller.signal, restaurantId).then(result => {
-      if (!controller.signal.aborted) setData({ request, rows: result })
+      if (!controller.signal.aborted) setData({ request, report: result })
     }).catch(() => {
-      if (!controller.signal.aborted) setData({ request, rows: null })
+      if (!controller.signal.aborted) setData({ request, report: null })
     })
     return () => controller.abort()
   }, [restaurantId, month, request])
@@ -132,6 +113,21 @@ export default function AIUsage({ restaurantId }: { restaurantId?: number }) {
       </div>
     </div>
     <p className="mt-2 text-[var(--fg-muted)]">Measured usage at public USD rates before discounts and free allowances. No additional Foody charge. One action can use several provider calls.</p>
+    {report?.simulation_unavailable && <p role="alert">Foody token estimate unavailable. Refresh to retry.</p>}
+    {simulation && <div className="my-4 rounded-lg bg-[var(--surface-2)] p-4">
+      <h3 className="font-semibold">Monthly Foody tokens · simulation</h3>
+      <p className="mt-1 text-xs text-[var(--fg-muted)]">Current plan and rates · revision {simulation.revision}. Only usage on Foody’s account counts. No charge.</p>
+      <dl className="mt-3 grid grid-cols-2 gap-3 md:grid-cols-4">
+        {[
+          ['Included', number.format(simulation.included)], ['Used', number.format(simulation.used)],
+          ['Remaining', number.format(simulation.remaining)], ['Overage before VAT', ils.format(simulation.overage_minor / 100)],
+        ].map(([label, amount]) => <div key={label}><dt className="text-xs">{label}</dt><dd className="font-semibold">{amount}</dd></div>)}
+      </dl>
+      {Object.entries(simulation.lines).map(([name, line]) => <div key={name} className="mt-2 flex flex-wrap justify-between gap-2 border-t border-[var(--line)] pt-2 text-xs">
+        <span>{features[name] ?? name} · {number.format(line.quantity / line.divisor)} × {ils.format(line.price_minor / 100)} / {unitLabels[line.unit]}</span>
+        <span>{number.format(line.credits)} Foody tokens</span>
+      </div>)}
+    </div>}
     {rows === undefined ? <p role="status" className="mt-4">Loading usage…</p>
       : rows === null ? <p role="alert" className="mt-4">Could not load AI usage. Retry to update the report.</p>
       : !rows.length ? <p role="status" className="mt-4">No provider calls recorded this month.</p>

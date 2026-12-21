@@ -1666,7 +1666,21 @@ export interface AIUsageRow {
   cost_nano_usd: number
 }
 
-interface AIUsageReport {
+/** Simulation only. A Foody token is one agora of pre-tax value. */
+export interface AISimulation {
+  restaurant_id: number
+  revision: number
+  included: number
+  used: number
+  remaining: number
+  overage_minor: number
+  lines: Record<string, { unit: string, price_minor: number, quantity: number, divisor: number, credits: number }>
+}
+
+/** Measured provider usage with an optional estimate for the current UTC month. */
+export interface AIUsageReport {
+  simulation?: AISimulation
+  simulation_unavailable?: boolean
   month: string
   currency: 'USD'
   rows: AIUsageRow[]
@@ -1677,8 +1691,35 @@ export async function getAIUsage(month: string, signal: AbortSignal, id?: number
   const path = id === undefined ? '/api/v1/admin/ai-usage' : `/api/v1/admin/restaurants/${id}/ai-usage`
   const report = await apiFetch<AIUsageReport>(`${path}?month=${encodeURIComponent(month)}`, { signal, cache: 'no-store' })
   if (report.month !== month || report.currency !== 'USD' || !Array.isArray(report.rows) ||
+      (report.simulation && report.simulation.restaurant_id !== id) ||
       report.rows.some(row => (id !== undefined && row.restaurant_id !== id) || row.month !== month)) {
     throw new Error('Unexpected AI usage scope')
   }
-  return report.rows
+  return report
+}
+
+/** Editable commercial simulation, with prices expressed in agorot. */
+export interface AIPricingUpdate {
+  revision: number
+  show_in_admin: boolean
+  rates: Record<string, { unit: string, price_minor: number }>
+  included: Record<string, number>
+}
+
+/** Available units and plan names are resolved from the server catalogue. */
+export interface AIPricing extends AIPricingUpdate {
+  units: Record<string, string[]>
+  plans: { key: string, name: string }[]
+}
+
+/** Load the last saved simulation for the superadmin editor. */
+export function getAIPricing(signal: AbortSignal) {
+  return apiFetch<AIPricing>('/api/v1/admin/ai-pricing', { signal, cache: 'no-store' })
+}
+
+/** Save one complete revision without modifying any subscription. */
+export function saveAIPricing(input: AIPricingUpdate) {
+  return apiFetch<AIPricing>('/api/v1/admin/ai-pricing', {
+    method: 'PUT', body: JSON.stringify(input), cache: 'no-store',
+  })
 }

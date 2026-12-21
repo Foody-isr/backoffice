@@ -13,14 +13,14 @@
     {
       "path": "src/lib/api.ts",
       "baseSha256": "b17033902a2d26fdd7bf40ffcbb5f08cf2939b42f2669d17763d5d49bc4a91db",
-      "sha256": "97ece513224f04fd1fb81d38b6905eb0bf170b0fe1ac0b56c382af17cb4fb4a9",
+      "sha256": "59afaa82a4a89ca0adcb60a91a7265b29a50327ed032d30889b1a6feb4582a58",
       "disposition": "no-user-impact",
       "features": [
         "platform-api",
         "platform-email-templates",
         "shared-runtime"
       ],
-      "reason": "The usage function sends a GET to the new AI report endpoints. The shared fetch implementation and existing platform and email template requests are unchanged."
+      "reason": "The new superadmin endpoints read and store the AI simulation grid. Shared fetch behavior, other platform APIs and email template operations remain unchanged."
     }
   ]
 }
