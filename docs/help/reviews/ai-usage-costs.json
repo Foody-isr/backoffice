@@ -1,0 +1,26 @@
+{
+  "files": [
+    {
+      "path": "src/app/dashboard/restaurants/[id]/page.tsx",
+      "baseSha256": "344ddead1814f317203f9b550f3f0e4870f62815795b87505601a2f21dfec14c",
+      "sha256": "d51fc9059ed8f771d18be77e04a03c425603ae1197c345077242d2c36a22f8b6",
+      "disposition": "no-user-impact",
+      "features": [
+        "backoffice-onboarding"
+      ],
+      "reason": "Only the AI account tab gains a usage report for an existing restaurant. Creation, onboarding steps and invitation permissions are unchanged."
+    },
+    {
+      "path": "src/lib/api.ts",
+      "baseSha256": "b17033902a2d26fdd7bf40ffcbb5f08cf2939b42f2669d17763d5d49bc4a91db",
+      "sha256": "59afaa82a4a89ca0adcb60a91a7265b29a50327ed032d30889b1a6feb4582a58",
+      "disposition": "no-user-impact",
+      "features": [
+        "platform-api",
+        "platform-email-templates",
+        "shared-runtime"
+      ],
+      "reason": "The new superadmin endpoints read and store the AI simulation grid. Shared fetch behavior, other platform APIs and email template operations remain unchanged."
+    }
+  ]
+}
