@@ -1,0 +1,17 @@
+{
+  "reviewedAt": "2026-12-31",
+  "files": [
+    {
+      "path": "src/lib/api.ts",
+      "baseSha256": "912a12db20e89e4ec378ce8218ae29d2ea180310493c7b2f62827a34bb206bc2",
+      "sha256": "9986004133f5995e1e6d9c33648bc0966e2a24c774f07772e2f32d6355814571",
+      "features": [
+        "platform-api",
+        "shared-runtime",
+        "platform-email-templates"
+      ],
+      "disposition": "no-user-impact",
+      "reason": "The optional access selection belongs only to the subscription offer editor. Session handling, general platform operations, deployment procedures and email template APIs are unchanged. The purchase flow and access boundary are covered in the billing and restaurant guides."
+    }
+  ]
+}

@@ -19,7 +19,28 @@ const metricLabels: Record<string, string> = {
   anthropic_assistant_input_tokens: 'Claude assistant input tokens', anthropic_assistant_output_tokens: 'Claude assistant output tokens',
   whatsapp_order_messages: 'WhatsApp order messages with provider confirmation',
 };
-/** Show subscription billing and manage private offers for legacy restaurants. */
+function OwnerBillingLink({ url }: { url: string }) {
+  const [result, setResult] = useState<'copied' | 'manual'>();
+  async function copyLink() {
+    try {
+      await navigator.clipboard.writeText(url);
+      setResult('copied');
+    } catch {
+      setResult('manual');
+    }
+  }
+  return <div className="space-y-2 text-sm">
+    <p>Send this link to the restaurant owner. They sign in with their own Foody Admin account to review and pay.</p>
+    <div className="flex flex-wrap items-center gap-3">
+      <button type="button" className={secondary} onClick={copyLink}>Copy owner billing link</button>
+      <a href={url} target="_blank" rel="noopener noreferrer" className="font-semibold underline">Open owner billing page</a>
+      {result === 'copied' && <span role="status" className="text-green-800">Link copied.</span>}
+    </div>
+    {result === 'manual' && <p role="status" className="break-all">Copy this link manually: <bdi className="select-all">{url}</bdi></p>}
+  </div>;
+}
+
+/** Show subscription billing and manage the offers allowed by the restaurant's current contract. */
 export default function FoodyPrivateOffer({ restaurantId, modular }: { restaurantId: number; modular: boolean }) {
   const [view, setView] = useState<FoodyPrivateBilling | null>(null);
   const [usage, setUsage] = useState<FoodyObservedUsage | null>(null);
@@ -54,7 +75,7 @@ export default function FoodyPrivateOffer({ restaurantId, modular }: { restauran
   }, [offerID, restaurantId, view?.onboarding]);
 
   async function publish(input: FoodyOfferInput) {
-    if (!view || !view.lifecycle?.can_publish && (modular || view.onboarding) || lock.current) return;
+    if (!view || (!view.lifecycle?.can_publish && (view.environment === 'production' || modular || view.onboarding)) || lock.current) return;
     lock.current = true; setBusy(true); setError(''); setNotice('');
     try {
       const next = await saveFoodyOffer(restaurantId, input);
@@ -112,31 +133,28 @@ export default function FoodyPrivateOffer({ restaurantId, modular }: { restauran
   </div>;
 
   const lifecycle = view?.environment !== 'production' && view?.lifecycle && <FoodyBillingLifecycle key={restaurantId} rid={restaurantId} view={view} disabled={busy || loading} onChange={setView} onReload={load} />;
-  if (view?.environment === 'production' && !view.onboarding) {
-    return <section className="space-y-3 rounded-xl border border-gray-200 bg-white p-6">
-      <h2 className="font-semibold">Foody subscription</h2>
-      {view.plan_catalog && view.owner_url
-        ? <><p className="text-sm">The owner can choose a published plan and pay through Verifone.</p>
-          <a className="inline-block text-sm font-semibold underline" href={view.owner_url}>Open owner billing page</a></>
-        : <p className="text-sm">The existing contract is still in effect.</p>}
-    </section>;
-  }
-  if (modular || view?.onboarding) {
-    return <section className="space-y-4 rounded-xl border border-gray-200 bg-white p-6" aria-label="Subscription and modules">
+  const live = view?.environment === 'production';
+  if (live || modular || view?.onboarding) {
+    return <section id="private-offer" className="space-y-4 rounded-xl border border-gray-200 bg-white p-6" aria-label="Subscription and modules">
       {view?.onboarding
         ? <FoodySubscriptionSummary billing={view} onboarding={view.onboarding} />
-        : <h2 className="text-lg font-semibold text-gray-900">Subscription &amp; modules</h2>}
+        : <h2 className="text-lg font-semibold text-gray-900">{live ? 'Foody subscription' : 'Subscription & modules'}</h2>}
       {loading && <p role="status" className="text-sm text-gray-600">Loading subscription…</p>}
-      {view?.owner_url && <a href={view.owner_url} className="text-sm font-semibold text-brand-700 underline underline-offset-2">Open owner billing page</a>}
+      {live && !view.onboarding && <p className="text-sm">{view.plan_catalog
+        ? 'The owner can choose a published plan or you can publish a private offer for this restaurant.'
+        : 'The existing contract is still in effect.'}</p>}
+      {view?.owner_url && <OwnerBillingLink key={view.owner_url} url={view.owner_url} />}
       {paymentDetails}
       {testRenewal}
       {lifecycle}
-      {view?.lifecycle?.can_publish && <details className="border-t border-gray-200 pt-3"><summary className="cursor-pointer text-sm font-semibold">Publish a private offer</summary>
-        <FoodyOfferEditor key={view.offer?.id ?? 0} restaurantId={restaurantId} offer={view.offer} busy={busy} onPublish={publish} onReload={load} />
+      {view?.lifecycle?.can_publish && <details key={view.offer?.id ?? 0} open={new URLSearchParams(window.location.search).has('quotation')} className="border-t border-gray-200 pt-3">
+        <summary className="cursor-pointer py-2 font-semibold">Publish a private offer</summary>
+        <p className="mb-3 text-sm text-gray-600">Publishing replaces the public selection with this offer. Access stays unchanged until the owner pays.</p>
+        <FoodyOfferEditor live={live} restaurantId={restaurantId} offer={view.offer} busy={busy || loading} onPublish={publish} onReload={load} />
       </details>}
       {notice && <p role="status" className="text-sm text-green-800">{notice}</p>}
       {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
-      {!loading && !view?.onboarding && (
+      {!live && !loading && !view?.onboarding && (
         <div className="space-y-2">
           {!error && <p role="alert" className="text-sm text-red-700">The modular subscription could not be loaded.</p>}
           <button type="button" onClick={() => void load()} className={secondary}>Reload subscription</button>

@@ -35,7 +35,8 @@ function sourceError(reason: unknown) {
 const identity = (source: FoodyOfferSelection) => [source.kind, source.id, source.revision].join(':');
 
 /** Composes the restaurant's payable offer from reviewed commercial terms or a custom agreement. */
-export default function FoodyOfferEditor({restaurantId, offer, busy, onPublish, onReload}: {
+export default function FoodyOfferEditor({restaurantId, offer, busy, onPublish, onReload, live = false}: {
+  live?: boolean;
   restaurantId: number; offer: FoodyOffer | null; busy: boolean; onPublish: (input: FoodyOfferInput) => Promise<void>; onReload: () => Promise<void>;
 }) {
   const existing = offer?.commercial_source;
@@ -43,6 +44,8 @@ export default function FoodyOfferEditor({restaurantId, offer, busy, onPublish, 
   const [selection, setSelection] = useState<FoodyOfferSelection | null>(existing ?? null);
   const [draft, setDraft] = useState(() => editable(offer));
   const [options, setOptions] = useState<Option[]>([]);
+  const [accessOptions, setAccessOptions] = useState<Option[]>([]);
+  const [accessKey, setAccessKey] = useState('');
   const [preview, setPreview] = useState<FoodyOffer | null>(null);
   const [terms, setTerms] = useState('');
   const [start, setStart] = useState('');
@@ -63,26 +66,35 @@ export default function FoodyOfferEditor({restaurantId, offer, busy, onPublish, 
 
   useEffect(() => {
     setOptions([]); setMore(false); setListError('');
-    if (mode === 'custom') { setLoading(false); return; }
+    if (mode === 'custom' && !live) { setLoading(false); return; }
     const request = new AbortController();
     setLoading(true);
     async function loadOptions() {
+      if (live || mode === 'catalogue') {
+        const catalog = await getEditableFoodyCatalog(request.signal);
+        if (request.signal.aborted) return;
+        const items = documentSources(catalog, 'en').filter(item => item.type === 'module' ||
+          (item.type === 'plan' && (!live || catalog.plans.some(plan => plan.id === item.id && plan.published))));
+        const entries = items.map(item => ({
+          selection: { kind: item.type === 'module' ? 'module' as const : 'plan' as const, id: item.id, revision: catalog.revision },
+          label: item.name,
+        }));
+        if (live) setAccessOptions(entries);
+        if (mode === 'catalogue') setOptions(entries.map((item, index) => ({
+          ...item, label: item.label + ' · ' + money(items[index].price!) + ' / month excl. VAT',
+        })));
+      }
       if (mode === 'quote') {
         const list = await listCommercialDocuments(page, 'quote', 'issued', restaurantId);
         if (request.signal.aborted) return;
         setOptions(list.documents.map(doc => ({ selection: { kind: 'quote', id: String(doc.id), revision: doc.revision }, label: doc.number + ' · ' + doc.title })));
         setMore(list.has_more);
-      } else {
-        const catalog = await getEditableFoodyCatalog(request.signal);
-        if (request.signal.aborted) return;
-        setOptions(documentSources(catalog, 'en').flatMap(item => item.type === 'module' || item.type === 'plan'
-          ? [{ selection: { kind: item.type, id: item.id, revision: catalog.revision }, label: item.name + ' · ' + money(item.price!) + ' / month excl. VAT' }] : []));
       }
     }
     loadOptions().catch(() => { if (!request.signal.aborted) setListError('Could not load the available offers.'); })
       .finally(() => { if (!request.signal.aborted) setLoading(false); });
     return () => request.abort();
-  }, [restaurantId, mode, page, attempt]);
+  }, [restaurantId, mode, page, attempt, live]);
 
   useEffect(() => {
     setPreview(null); setError('');
@@ -97,23 +109,29 @@ export default function FoodyOfferEditor({restaurantId, offer, busy, onPublish, 
   }, [restaurantId, mode, selection, attempt, offer]);
 
   function switchMode(next: Mode) {
+    setAccessKey('');
     setSelection(null); setPreview(null); setError(''); setListError(''); setPage(1); setMode(next);
   }
   function edit(key: keyof Draft, value: string) { setDraft(prev => ({ ...prev, [key]: value })); }
+  const selectAccess = live && mode !== 'catalogue';
+  const access = selectAccess ? accessOptions.find(item => identity(item.selection) === accessKey)?.selection : undefined;
+  const missingAccess = selectAccess && !access && (!offer?.scope || !!accessKey);
+
   function submit(event: FormEvent) {
     event.preventDefault();
-    if (busy) return;
+    if (busy || loading || missingAccess || listError) return;
+    const rights = access ? { access_source: access } : {};
     setError('');
     const expected_version = offer?.version ?? 0;
     if (mode !== 'custom') {
-      if (selection && preview) void onPublish({ source: selection, start_date: start, terms, expected_version });
+      if (selection && preview) void onPublish({ ...rights, source: selection, start_date: start, terms, expected_version });
       return;
     }
     const monthly_minor = minor(draft.monthly), annual_minor = minor(draft.annual);
     if (!draft.tax || !monthly_minor || !annual_minor || monthly_minor > 100000000 || annual_minor > 100000000) {
       setError('Enter positive monthly and annual ILS amounts with up to two decimal places.'); return;
     }
-    void onPublish({ expected_version, title: draft.title, includes: draft.includes, terms: draft.terms, monthly_minor, annual_minor, tax_mode: draft.tax, start_date: draft.date });
+    void onPublish({ ...rights, expected_version, title: draft.title, includes: draft.includes, terms: draft.terms, monthly_minor, annual_minor, tax_mode: draft.tax, start_date: draft.date });
   }
 
   const key = selection ? identity(selection) : '';
@@ -122,6 +140,18 @@ export default function FoodyOfferEditor({restaurantId, offer, busy, onPublish, 
     <label className="block text-sm">Offer source<select className={field} value={mode} onChange={e => switchMode(e.target.value as Mode)}>
       <option value="catalogue">Foody catalogue</option><option value="quote">Finalized quotation</option><option value="custom">Custom offer</option>
     </select></label>
+    {loading && <p role="status" className="text-sm">Loading offers…</p>}
+    {listError && <p role="alert" className="text-sm text-red-700">{listError}</p>}
+    {selectAccess && <div className="space-y-1">
+      <label className="block text-sm">Access after payment
+        <select className={field} value={accessKey} required={!offer?.scope} disabled={loading} onChange={e => setAccessKey(e.target.value)}>
+          <option value="">{offer?.scope ? 'Keep the previously selected access' : 'Select a plan or module'}</option>
+          {accessOptions.map(item => <option key={identity(item.selection)} value={identity(item.selection)}>{item.label}</option>)}
+        </select>
+      </label>
+      <p className="text-xs text-gray-600">This sets the included features and licences. The {mode === 'quote' ? 'quotation' : 'custom offer'} sets the price.</p>
+      {accessKey && !access && !loading && <p role="alert" className="text-sm text-red-700">The catalogue changed. Select access again.</p>}
+    </div>}
     {mode !== 'custom' && <>
       <label className="block text-sm">{mode === 'quote' ? 'Restaurant quotation' : 'Foody plan or module'}
         <select className={field} value={key} onChange={e => { setPreview(null); setSelection(options.find(item => identity(item.selection) === e.target.value)?.selection ?? null); }}>
@@ -130,8 +160,6 @@ export default function FoodyOfferEditor({restaurantId, offer, busy, onPublish, 
           {options.map(item => <option key={identity(item.selection)} value={identity(item.selection)}>{item.label}</option>)}
         </select>
       </label>
-      {loading && <p role="status" className="text-sm">Loading offers…</p>}
-      {listError && <p role="alert" className="text-sm text-red-700">{listError}</p>}
       {mode === 'quote' && !loading && !listError && options.length === 0 && !selection && <p className="text-sm">Link the quotation to this restaurant and finalize it in Plans &amp; modules → Quotes &amp; orders.</p>}
       {mode === 'quote' && (page > 1 || more) && <div className="flex gap-2">
         <button type="button" className={secondary} disabled={page === 1 || loading} onClick={() => setPage(page - 1)}>Previous quotations</button>
@@ -143,7 +171,7 @@ export default function FoodyOfferEditor({restaurantId, offer, busy, onPublish, 
           {cycle === 'monthly' ? 'Monthly' : 'Annual'} · {money(preview[cycle].net_minor)} excl. VAT · <strong>{money(preview[cycle].total_minor)} incl. VAT</strong>
         </p>)}
         {mode === 'quote' && <><p>One-time and usage charges are billed separately.</p>{terms && <p className="whitespace-pre-line" dir="auto">{terms}</p>}</>}
-        <button type="button" className="font-medium underline" onClick={() => { setDraft({ ...editable(preview), terms, date: start }); switchMode('custom'); }}>Customize this offer</button>
+        <button type="button" className="font-medium underline" onClick={() => { setDraft({ ...editable(preview), terms, date: start }); switchMode('custom'); if (mode === 'catalogue') setAccessKey(key); }}>Customize this offer</button>
       </div>}
       {preview && mode === 'catalogue' && <label className="block text-sm">Terms, exclusions and cancellation<textarea required maxLength={5000} className={field} value={terms} onChange={e => setTerms(e.target.value)} /></label>}
       {preview && <label className="block text-sm">First payment available from (Israel date)<input required type="date" className={field} value={start} readOnly={!!preview.commercial_source?.first_date} max={preview.commercial_source?.valid_until} onChange={e => setStart(e.target.value)} /></label>}
@@ -162,8 +190,8 @@ export default function FoodyOfferEditor({restaurantId, offer, busy, onPublish, 
       </div>
     </>}
     {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
-    {(listError || error) && mode !== 'custom' && <button type="button" className={secondary} onClick={() => setAttempt(n => n + 1)}>Reload offers</button>}
-    <div className="flex gap-3"><button type="submit" disabled={mode !== 'custom' && !preview} className="rounded-lg bg-brand-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">Publish offer</button>
+    {(listError || (error && mode !== 'custom')) && <button type="button" className={secondary} onClick={() => setAttempt(n => n + 1)}>Reload offers</button>}
+    <div className="flex gap-3"><button type="submit" disabled={loading || !!listError || missingAccess || (mode !== 'custom' && !preview)} className="rounded-lg bg-brand-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">Publish offer</button>
       <button type="button" onClick={() => void onReload()} className={secondary}>Reload published version</button></div>
   </fieldset></form>;
 }
