@@ -13,7 +13,7 @@
   "rewrites": [
     {
       "source": "/:path*",
-      "destination": "https://backoffice-7n35zzsi9-mickaz.vercel.app/:path*"
+      "destination": "https://backoffice-9ufysh8vn-mickaz.vercel.app/:path*"
     }
   ]
 }
