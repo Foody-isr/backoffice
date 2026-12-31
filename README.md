@@ -381,6 +381,16 @@ Enable new checkouts and automatic renewals independently and save once.
 A blank field retains that environment’s saved value. Only presence flags are
 read back. Saving makes no payment or provider connection test.
 
+For a first live subscription, select **Restaurants → Billing & modules**.
+Share **Copy owner billing link** for public selection or first expand
+**Publish a private offer**. Use the catalogue, a finalized quotation or
+custom prices. Choose **Access after payment** for a first quotation or
+custom offer. Verify the terms and amounts before **Publish offer**. The
+owner signs in and pays in Admin. Publication alone grants no paid access.
+Paid contracts and pending transactions are protected. The synthetic
+regression test in `scripts/foody-private-offer.browser.cjs` uses the same
+local browser setup as the merchant test below.
+
 **Sandbox** keeps the CST credentials and test restaurant selector. Development
 only exposes this form. Never enter live credentials there. Existing test records
 stay isolated from real subscriptions. The matching API includes migration 401.

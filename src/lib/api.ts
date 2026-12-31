@@ -1331,7 +1331,7 @@ export type FoodyOfferTerms = {
   monthly_minor: number; annual_minor: number; tax_mode: 'ht' | 'ttc'; start_date: string;
 };
 type FoodyPrice = { net_minor: number; vat_minor: number; total_minor: number };
-export type FoodyOffer = FoodyOfferTerms & { commercial_source?: FoodyOfferSelection & { number?: string; valid_until?: string; first_date?: string }; vat_bps: number; id: number; version: number; monthly: FoodyPrice; annual: FoodyPrice };
+export type FoodyOffer = FoodyOfferTerms & { scope?: { plan_id?: string; modules: FoodyModule[] }; commercial_source?: FoodyOfferSelection & { number?: string; valid_until?: string; first_date?: string }; vat_bps: number; id: number; version: number; monthly: FoodyPrice; annual: FoodyPrice };
 export type TrialAction = 'start' | 'extend' | 'end' | 'reset';
 export type FoodyPrivateBilling = {
   plan_catalog?: FoodyModuleCatalog;
@@ -1397,7 +1397,7 @@ export function previewFoodyOffer(rid: number, source: FoodyOfferSelection, sign
   return apiFetch(foodyBillingPath(rid) + '/offer/preview', { method: 'POST', body: JSON.stringify(source), signal });
 }
 
-export type FoodyOfferInput = (FoodyOfferTerms | { source: FoodyOfferSelection; start_date: string; terms: string }) & { expected_version: number };
+export type FoodyOfferInput = (FoodyOfferTerms | { source: FoodyOfferSelection; start_date: string; terms: string }) & { expected_version: number; access_source?: FoodyOfferSelection };
 
 /** Publish a new immutable version of the private offer. */
 export function saveFoodyOffer(rid: number, input: FoodyOfferInput): Promise<FoodyPrivateBilling> {
