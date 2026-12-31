@@ -2,6 +2,7 @@
 
 import { commercialSelection } from '@/lib/commercial-catalog';
 
+import { getApiEnvironment } from '@/lib/api';
 import type { FoodyModule, FoodyModuleCatalog, ModularOnboardingInput } from '@/lib/api';
 
 export type BillingDraft = {
@@ -33,7 +34,7 @@ function amount(value: string) {
   return minor > 0 && minor <= 100_000_000 ? minor : null;
 }
 
-/** Builds a sandbox request; the API validates the offer and computes public prices. */
+/** Builds a subscription request; the API validates the offer and computes public prices. */
 export function billingInput(catalog: FoodyModuleCatalog, draft: BillingDraft): ModularOnboardingInput | null {
   const days = draft.trial ? Number(draft.days) : 0;
   if (draft.trial && (!Number.isSafeInteger(days) || days < catalog.minimum_trial_days || !draft.trialModules.length)) return null;
@@ -90,7 +91,7 @@ export default function ModularBillingFields({ catalog, value, onChange }: {
     <div>
       <div className="flex flex-wrap items-center gap-2">
         <h2 id="sandbox-offer-title" className="font-semibold text-gray-900">Subscription offer</h2>
-        <span className="rounded-md bg-amber-50 px-2 py-1 text-xs text-amber-900">Sandbox</span>
+        <span className="rounded-md bg-amber-50 px-2 py-1 text-xs text-amber-900">{getApiEnvironment() === 'production' ? 'Production' : 'Sandbox'}</span>
       </div>
       <p className="mt-1 text-sm text-gray-600">The invitation opens the owner’s subscription setup.</p>
       {catalog.billing_policy && <p className="mt-2 text-sm text-gray-600">Standard modules and plans: monthly with no minimum commitment, or 12 months prepaid for the price of 11. Additional licences and services are excluded from the annual saving. Custom offers keep their explicitly agreed amounts and terms.</p>}

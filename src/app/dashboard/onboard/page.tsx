@@ -114,7 +114,7 @@ export default function OnboardPage() {
         inviteSent: data.invite_sent,
       });
     } catch (err: unknown) {
-      setError(catalog ? 'Could not create this sandbox restaurant. Check the offer and account details before retrying.'
+      setError(catalog ? 'Could not create this restaurant. Check the offer and account details before retrying.'
         : err instanceof Error ? err.message : 'Onboarding failed');
     } finally {
       setLoading(false);
@@ -142,7 +142,7 @@ export default function OnboardPage() {
   if (success && catalog) {
     const sent = inviteStatus === 'sent' || success.inviteSent === true;
     return <section className="max-w-xl space-y-4">
-      <h1 className="text-2xl font-semibold">Sandbox restaurant created</h1>
+      <h1 className="text-2xl font-semibold">Restaurant created</h1>
       <p role="status" className="text-sm text-gray-700">
         {sent ? 'The owner’s invitation was sent.' : 'The restaurant is ready. Invitation delivery could not be confirmed.'}
       </p>
@@ -340,7 +340,7 @@ export default function OnboardPage() {
       <div className="mb-6">
         <h1 className="text-2xl font-bold text-gray-900">Onboard New Restaurant</h1>
         <p className="text-sm text-gray-500 mt-1">
-          {catalog ? 'Create a sandbox restaurant and choose the subscription offer before inviting its owner.' : setupMode === 'invite'
+          {catalog ? 'Create a restaurant and choose the subscription offer before inviting its owner.' : setupMode === 'invite'
             ? "Enter the owner's email and select a plan. They'll receive an onboarding email to set up their account, restaurant details, and POS."
             : "Set up the restaurant and account yourself. The owner can sign in immediately with the credentials you choose."}
         </p>

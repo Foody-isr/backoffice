@@ -1,0 +1,37 @@
+{
+  "reviewedAt": "2026-12-31",
+  "files": [
+    {
+      "path": "src/app/dashboard/restaurants/[id]/page.tsx",
+      "baseSha256": "d51fc9059ed8f771d18be77e04a03c425603ae1197c345077242d2c36a22f8b6",
+      "sha256": "cbc23f83083b89056b6b725227ad904c28935a61d958bae042d53774ef3907b2",
+      "features": [
+        "backoffice-operations"
+      ],
+      "disposition": "no-user-impact",
+      "reason": "The restaurant subscription badge is now environment neutral. The Operations panel, controls and diagnostic actions are unchanged. The module summary is documented in the subscription guide."
+    },
+    {
+      "path": "src/components/Sidebar.tsx",
+      "baseSha256": "bfebb76e10e257851a52ed44b514661c2317bf2658e78aab2f680246e24f0180",
+      "sha256": "1f7c7da18b5d17640aaaaa4a6a1de0022bf1c7b19b3d9ba40e3ac140ffee48f5",
+      "features": [
+        "backoffice-access",
+        "platform-email-templates"
+      ],
+      "disposition": "no-user-impact",
+      "reason": "Only the Foody billing navigation label changed. Sign-in, access and email template navigation and permissions remain unchanged."
+    },
+    {
+      "path": "src/lib/api.ts",
+      "baseSha256": "6261b18f1b82d7aeadea05bf92619b772759eecfc52d16108aff2f0c797720ac",
+      "sha256": "912a12db20e89e4ec378ce8218ae29d2ea180310493c7b2f62827a34bb206bc2",
+      "features": [
+        "shared-runtime",
+        "platform-email-templates"
+      ],
+      "disposition": "no-user-impact",
+      "reason": "The dedicated Foody merchant endpoint and environment checks apply to subscription configuration only. Shared session handling and platform email template calls retain their existing contracts."
+    }
+  ]
+}

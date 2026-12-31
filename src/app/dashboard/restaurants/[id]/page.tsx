@@ -467,7 +467,7 @@ function RestaurantDetail({ id }: { id: number }) {
           </div>
           <CopyRestaurantToDev restaurant={restaurant} />
           {modular ? (
-            <span className="rounded-md bg-gray-100 px-2.5 py-1 text-xs font-semibold text-gray-700">Sandbox modules</span>
+            <span className="rounded-md bg-gray-100 px-2.5 py-1 text-xs font-semibold text-gray-700">Subscription modules</span>
           ) : restaurant.plan && (
             <span className={`px-3 py-1 rounded-full text-sm font-bold ${planColor(restaurant.plan.plan_tier)}`}>
               Legacy {capitalize(restaurant.plan.plan_tier)}
