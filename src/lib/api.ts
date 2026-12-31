@@ -1312,11 +1312,12 @@ export async function updateTerminalFleet(deviceId: string, input: TerminalFleet
   return apiFetch<TerminalFleetMetadata>(`/api/v1/admin/terminals/${encodeURIComponent(deviceId)}`, { method: 'PUT', body: JSON.stringify(input) });
 }
 
-// ─── Foody software billing (sandbox) ───────────────────────────────
+// ─── Foody software billing ───────────────────────────────
 
 export type FoodyMerchantField = 'user_id' | 'api_key' | 'entity_id' | 'checkout_contract_id' | 'token_contract_id' | 'token_scope';
 export type FoodyMerchant = {
-  environment: 'sandbox';
+  environment: 'sandbox' | 'production';
+  invoice4u_enabled: boolean;
   revision: number;
   enabled: boolean;
   recurring_enabled: boolean;
@@ -1333,6 +1334,8 @@ type FoodyPrice = { net_minor: number; vat_minor: number; total_minor: number };
 export type FoodyOffer = FoodyOfferTerms & { commercial_source?: FoodyOfferSelection & { number?: string; valid_until?: string; first_date?: string }; vat_bps: number; id: number; version: number; monthly: FoodyPrice; annual: FoodyPrice };
 export type TrialAction = 'start' | 'extend' | 'end' | 'reset';
 export type FoodyPrivateBilling = {
+  plan_catalog?: FoodyModuleCatalog;
+  environment: FoodyMerchant['environment'];
   lifecycle?: {state: 'available'|'trial'|'expired'|'paid'; trial_end?: string; version: string; can_manage: boolean; can_publish: boolean; can_reset: boolean; needs_trial_modules?: boolean};
   archived_reviews?: {id:number; amount_minor:number; reference:string}[];
   onboarding?: {
@@ -1360,21 +1363,31 @@ export type FoodyObservedUsage = {
   complete: boolean;
 };
 
-/** Read the configuration status; this endpoint never returns credentials. */
-export function getFoodyMerchant(): Promise<FoodyMerchant> {
-  return apiFetch('/api/v1/admin/foody-billing/merchant', { cache: 'no-store' });
+function merchantPath(environment: FoodyMerchant['environment']) {
+  if (environment === 'sandbox') return '/api/v1/admin/foody-billing/merchant';
+  if (environment !== 'production' || getApiEnvironment() !== 'production') throw new Error('foody_billing_environment');
+  return '/api/v1/admin/foody-billing/production-merchant';
 }
 
-/** Replace supplied credentials only; blanks keep previously stored values. */
-export function saveFoodyMerchant(input: Pick<FoodyMerchant, 'revision' | 'enabled' | 'recurring_enabled'> & { cst_test_restaurant_id?: number } & Partial<Record<FoodyMerchantField, string>>): Promise<FoodyMerchant> {
-  return apiFetch('/api/v1/admin/foody-billing/merchant', { method: 'PUT', body: JSON.stringify(input) });
+/** Fetch only presence flags and revision for the requested merchant. */
+export async function getFoodyMerchant(environment: FoodyMerchant['environment']): Promise<FoodyMerchant> {
+  const merchant = await apiFetch<FoodyMerchant>(merchantPath(environment), { cache: 'no-store' });
+  if (merchant.environment !== environment) throw new Error('foody_billing_environment');
+  return merchant;
+}
+
+/** Update one merchant. Blanks keep its previously stored credentials. */
+export async function saveFoodyMerchant(input: Pick<FoodyMerchant, 'environment' | 'revision' | 'enabled' | 'recurring_enabled' | 'invoice4u_enabled'> & { cst_test_restaurant_id?: number } & Partial<Record<FoodyMerchantField, string>>): Promise<FoodyMerchant> {
+  const merchant = await apiFetch<FoodyMerchant>(merchantPath(input.environment), { method: 'PUT', body: JSON.stringify(input), cache: 'no-store' });
+  if (merchant.environment !== input.environment) throw new Error('foody_billing_environment');
+  return merchant;
 }
 
 function foodyBillingPath(rid: number) {
   return '/api/v1/admin/restaurants/' + rid + '/foody-billing';
 }
 
-/** Read the restaurant's sandbox billing and current private offer. */
+/** Read the restaurant's subscription billing and current private offer. */
 export function getFoodyPrivateBilling(rid: number): Promise<FoodyPrivateBilling> {
   return apiFetch(foodyBillingPath(rid), { cache: 'no-store' });
 }
@@ -1523,7 +1536,7 @@ export async function getFoodyModuleCatalog(signal?: AbortSignal): Promise<Foody
   }
 }
 
-/** Requests delivery of the scoped invitation for this sandbox restaurant. */
+/** Requests delivery of the scoped invitation for this restaurant. */
 export function resendFoodyModularInvite(id: number) {
   return apiFetch<{ invite_sent: boolean }>(`/api/v1/admin/restaurants/${id}/modular-invite`, { method: 'POST' });
 }

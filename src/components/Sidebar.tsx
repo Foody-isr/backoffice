@@ -37,7 +37,7 @@ const sections = [
     label: 'Payments & devices',
     links: [
       { href: '/dashboard/features', label: 'Plans & modules', icon: CubeIcon },
-      { href: '/dashboard/foody-billing', label: 'Foody billing (sandbox)', icon: ReceiptPercentIcon },
+      { href: '/dashboard/foody-billing', label: 'Foody billing', icon: ReceiptPercentIcon },
       { href: '/dashboard/terminals', label: 'Terminal fleet', icon: DevicePhoneMobileIcon },
       { href: '/dashboard/payments', label: 'Cibus (Pluxee)', icon: CreditCardIcon },
     ],

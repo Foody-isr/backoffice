@@ -19,7 +19,7 @@ const metricLabels: Record<string, string> = {
   anthropic_assistant_input_tokens: 'Claude assistant input tokens', anthropic_assistant_output_tokens: 'Claude assistant output tokens',
   whatsapp_order_messages: 'WhatsApp order messages with provider confirmation',
 };
-/** Show sandbox billing and manage private offers for legacy restaurants. */
+/** Show subscription billing and manage private offers for legacy restaurants. */
 export default function FoodyPrivateOffer({ restaurantId, modular }: { restaurantId: number; modular: boolean }) {
   const [view, setView] = useState<FoodyPrivateBilling | null>(null);
   const [usage, setUsage] = useState<FoodyObservedUsage | null>(null);
@@ -38,8 +38,8 @@ export default function FoodyPrivateOffer({ restaurantId, modular }: { restauran
     } catch (e) {
       setView(null);
       setError(e instanceof Error && e.message === 'foody_billing_sandbox_only'
-        ? 'Select this test restaurant in Foody billing (sandbox) to enable private CST offers here.'
-        : 'Could not load sandbox billing.');
+        ? 'Foody subscription billing is unavailable for this restaurant. Check the merchant settings in Foody billing.'
+        : 'Could not load subscription billing.');
     } finally { setLoading(false); }
   }, [restaurantId]);
   useEffect(() => { void load(); }, [load]);
@@ -98,7 +98,7 @@ export default function FoodyPrivateOffer({ restaurantId, modular }: { restauran
     } finally { setBusy(false); lock.current = false; }
   }
 
-  const testRenewal = (view?.can_simulate_annual_renewal || view?.can_simulate_renewal) &&
+  const testRenewal = view?.environment !== 'production' && (view?.can_simulate_annual_renewal || view?.can_simulate_renewal) &&
     <button type="button" disabled={busy || loading} className={secondary + ' mt-2'} onClick={() => void simulateRenewal()}>
       {view.can_simulate_annual_renewal ? 'Tester le premier renouvellement annuel' : 'Test first monthly renewal'}
     </button>;
@@ -111,9 +111,18 @@ export default function FoodyPrivateOffer({ restaurantId, modular }: { restauran
     {['creating', 'pending', 'review'].includes(payment.status) && <button type="button" disabled={busy || loading} className={secondary + ' mt-2'} onClick={() => void reconcile()}>Verify payment</button>}
   </div>;
 
-  const lifecycle = view?.lifecycle && <FoodyBillingLifecycle key={restaurantId} rid={restaurantId} view={view} disabled={busy || loading} onChange={setView} onReload={load} />;
+  const lifecycle = view?.environment !== 'production' && view?.lifecycle && <FoodyBillingLifecycle key={restaurantId} rid={restaurantId} view={view} disabled={busy || loading} onChange={setView} onReload={load} />;
+  if (view?.environment === 'production' && !view.onboarding) {
+    return <section className="space-y-3 rounded-xl border border-gray-200 bg-white p-6">
+      <h2 className="font-semibold">Foody subscription</h2>
+      {view.plan_catalog && view.owner_url
+        ? <><p className="text-sm">The owner can choose a published plan and pay through Verifone.</p>
+          <a className="inline-block text-sm font-semibold underline" href={view.owner_url}>Open owner billing page</a></>
+        : <p className="text-sm">The existing contract is still in effect.</p>}
+    </section>;
+  }
   if (modular || view?.onboarding) {
-    return <section className="space-y-4 rounded-xl border border-gray-200 bg-white p-6" aria-label="Sandbox subscription and modules">
+    return <section className="space-y-4 rounded-xl border border-gray-200 bg-white p-6" aria-label="Subscription and modules">
       {view?.onboarding
         ? <FoodySubscriptionSummary billing={view} onboarding={view.onboarding} />
         : <h2 className="text-lg font-semibold text-gray-900">Subscription &amp; modules</h2>}
@@ -138,7 +147,7 @@ export default function FoodyPrivateOffer({ restaurantId, modular }: { restauran
   return <section id="private-offer" className="space-y-4 rounded-xl border border-gray-200 bg-white p-6" aria-label="Foody private offer">
     <div className="flex flex-wrap items-start justify-between gap-2">
       <div>
-        <h2 className="text-lg font-semibold text-gray-900">Private sandbox offer</h2>
+        <h2 className="text-lg font-semibold text-gray-900">{view?.environment === 'sandbox' ? 'Private sandbox offer' : 'Subscription offer'}</h2>
         <p className="mt-1 text-sm text-gray-600">The offer description records the terms shared with the owner. See Features &amp; access for the restaurant’s current rights.</p>
       </div>
       <Link href="/dashboard/foody-billing" className="text-sm font-medium text-brand-700 underline">Foody Verifone settings</Link>

@@ -203,7 +203,7 @@ Onboard → trial (30 days)
 
 **Plans & modules** shows the public software rates and included licences from the API, with a table of the feature flags each module grants. [Public pricing](https://foody-pos.co.il/en/pricing)
 
-When you open a restaurant, **Billing & modules** shows the subscription. For restaurants in the development pilot, it shows the offer, the modules in the offer, the currently active modules, the licences and the trial or paid period. **Features & access** shows those restaurants’ current flags in read-only form.
+When you open a restaurant, **Billing & modules** shows the subscription. For restaurants with a modular subscription, it shows the offer, the modules in the offer, the currently active modules, the licences and the trial or paid period. **Features & access** shows those restaurants’ current flags in read-only form.
 
 For existing contracts, **Billing & modules** shows the legacy subscription and any private sandbox offer. Use **Features & access** for the existing tier and manual flag controls. Changing the legacy tier resets flags to its defaults.
 
@@ -366,12 +366,28 @@ prices and categorized capabilities. Superadmins can edit and publish the
 production catalogue as well as the development catalogue. The environment
 notice explains which public rates change, after about one minute of website
 cache. Review changes before publishing; publication never charges a customer.
-Employee accounts and physical POS devices use separate quotas. Subscription
-checkouts and paid additions remain a separate sandbox pilot. Quotes & orders
-are available to superadmins in production and development without charging customers. Onboarding checks the
-dedicated sandbox-only onboarding-catalog endpoint, not the editable catalogue.
-Accepted contracts and invitations retain their version. See the synchronized
-FR/HE/EN billing, staff and catalogue help for the sandbox test procedures.
+Employee accounts and physical POS devices use separate quotas. Publishing the catalogue does not open checkout.
+The onboarding wizard uses the dedicated onboarding catalogue when available.
+Accepted contracts and invitations retain their version.
+
+### Foody subscription merchant
+
+On the production API, **Payments & devices → Foody billing → Production**
+configures the standalone Verifone EMEA merchant for software subscriptions.
+Use Foody’s API user ID, API key, entity and CVV contract. Automatic payments
+also need a distinct No-CVV contract and reusable token scope. Verify the
+Invoice4U Receipt contract in Verifone Central before confirming it here.
+Enable new checkouts and automatic renewals independently and save once.
+A blank field retains that environment’s saved value. Only presence flags are
+read back. Saving makes no payment or provider connection test.
+
+**Sandbox** keeps the CST credentials and test restaurant selector. Development
+only exposes this form. Never enter live credentials there. Existing test records
+stay isolated from real subscriptions. The matching API includes migration 401.
+The browser regression test in `scripts/foody-production.browser.cjs` expects
+a local production build on 127.0.0.1 port 19083 and Playwright Chromium
+(`FOODY_BROWSER_PLAYWRIGHT_PATH` can point to the Admin Playwright installation).
+It intercepts all API calls with synthetic fixtures.
 
 ### Commercial quotations and orders (production and development)
 

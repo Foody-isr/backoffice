@@ -40,7 +40,7 @@ export default function FoodySubscriptionSummary({ billing, onboarding }: {
         <div>
           <h2 className="text-lg font-semibold text-gray-900">Subscription &amp; modules</h2>
           <p className="mt-1 text-sm text-gray-600">
-            {onboarding.mode === 'public' ? 'Public catalogue' : 'Custom offer'} <span className="text-gray-400">/</span> Sandbox
+            {onboarding.mode === 'public' ? 'Public catalogue' : 'Custom offer'} <span className="text-gray-400">/</span> {billing.environment === 'production' ? 'Production' : 'Sandbox'}
           </p>
         </div>
         <span className={`rounded-md px-2.5 py-1 text-xs font-semibold ${statusClass[access.status]}`}>{statusTitle}</span>
